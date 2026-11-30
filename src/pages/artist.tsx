@@ -21,6 +21,7 @@ import {
   CLOUDINARY_UPLOAD_PRESET, BASE_URL, optimImg, logTx, lancerPaiementGeniusPay, LOGO_B64,
   badgeStyle, KIFFEMENTS, CATEGORIES_AUDIO, CATEGORIES_VIDEO, PRIX_PUBLICATION, COIN_OSCART_SYMBOLE,
   activerNotificationsPush, RECHARGES, notifierAdminEnregistrement,
+  scansUtilises,
 } from '../lib/utils';
 import {
   ChangerMotDePasse, Logo, OSCART_TO_FCFA, OSCART_TO_EUR, OSCART_TO_USD, PALIERS_CONCOURS_DEFAUT, Lien,
@@ -251,7 +252,7 @@ export function ArtistPage() {
     // QR codes originaux (non dupliqués en masse) = les pochettes créées
     const originalQRs = qrList.filter((q: any) => !q.bulk);
     const totalPochettes = originalQRs.length;
-    const totalScansEffectues = qrList.reduce((s: number, q: any) => s + (q.usedScans || 0), 0);
+    const totalScansEffectues = qrList.reduce((s: number, q: any) => s + scansUtilises(q), 0);
     const totalVisits = qrList.reduce((s: number, q: any) => s + (q.visits || 0), 0);
     const totalStreams = qrList.reduce((s: number, q: any) => s + (q.streams || 0), 0);
     const totalValidStreams = qrList.reduce((s: number, q: any) => s + (q.validStreams || 0), 0);
@@ -637,7 +638,7 @@ export function ArtistPage() {
                 <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', flexWrap:'wrap', gap:8 }}>
                   <div>
                     <p style={{ fontWeight:700, marginBottom:4, color:C.text }}>{q.label}</p>
-                    <p style={{ color:C.textSoft, fontSize:12 }}>{q.usedScans||0}/{q.totalScans||0} scans · {q.downloads!==undefined?q.downloads:(q.usedScans||0)} DL · {q.streams||0} streams</p>
+                    <p style={{ color:C.textSoft, fontSize:12 }}>{scansUtilises(q)}/{q.totalScans||0} scans · {q.downloads!==undefined?q.downloads:(q.usedScans||0)} DL · {q.streams||0} streams</p>
                   </div>
                   <span style={badgeStyle(q.status)}>{q.status}</span>
                 </div>
@@ -706,8 +707,8 @@ export function ArtistPage() {
               </div>
             ) : (
               (stats.qrcodes || []).filter((q:any) => q.totalScans > 0).map((q:any) => {
-                const scansRestants = (q.totalScans || 0) - (q.usedScans || 0);
-                const pct = Math.round(((q.usedScans||0) / (q.totalScans||1)) * 100);
+                const scansRestants = (q.totalScans || 0) - scansUtilises(q);
+                const pct = Math.round((scansUtilises(q) / (q.totalScans||1)) * 100);
                 const nombrePochettes = Math.ceil((q.totalScans||0) / 2); // 2 scans par pochette
                 const pochettesVendues = Math.floor((q.usedScans||0) / 2);
                 const gainTotal = pochettesVendues * (q.prixVente || 0);

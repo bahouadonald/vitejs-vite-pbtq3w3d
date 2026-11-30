@@ -948,6 +948,16 @@ export function LikeButton({ qrId, compact, artistEmail, source = 'qr' }: { qrId
 // ─────────────────────────────────────────────
 // AUDIO PLAYER — bannière pub pendant lecture + timer 7s + VideoPlayer avec pub YouTube
 // ─────────────────────────────────────────────
+// Style des boutons Aléatoire / Répéter : relief, bleu brillant quand actif
+const boutonMode = (actif: boolean): CSSProperties => ({
+  display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderRadius: 99, cursor: 'pointer',
+  fontSize: 11, fontWeight: 800,
+  border: actif ? '1px solid rgba(120,190,255,0.7)' : '1px solid ' + C.border,
+  color: actif ? '#fff' : C.textSoft,
+  background: actif ? 'linear-gradient(180deg, #3a9bff, ' + C.blue + ' 50%, #0050d0)' : 'linear-gradient(180deg, rgba(255,255,255,0.07), rgba(255,255,255,0.01))',
+  boxShadow: actif ? 'inset 0 1px 0 rgba(255,255,255,0.35), 0 3px 10px rgba(10,132,255,0.45)' : 'inset 0 1px 0 rgba(255,255,255,0.08), 0 2px 6px rgba(0,0,0,0.25)',
+});
+
 export function AudioPlayer({ files, onStream, onPlay, onDownload, onPlayingChange, autoStartIdx, autoStartCle, onFinAlbum, albumTitre, albumArtiste, albumCover, extraitSecondes, onAllerTelecharger }: { files: any[], extraitSecondes?: number, onAllerTelecharger?: () => void, onStream?: (track: string, duration: number) => void, onPlay?: () => void, onDownload?: () => void, onPlayingChange?: (playing: boolean) => void, autoStartIdx?: number, autoStartCle?: number, onFinAlbum?: () => void, albumTitre?: string, albumArtiste?: string, albumCover?: string }) {
   const [idx, setIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -1084,12 +1094,55 @@ export function AudioPlayer({ files, onStream, onPlay, onDownload, onPlayingChan
 
   useEffect(() => () => { if (stopTimer.current) clearTimeout(stopTimer.current); }, []);
 
+  // ── ALÉATOIRE / RÉPÉTER (choix retenu pour la prochaine fois) ──
+  // Répéter : 'non' → s'arrête à la fin ; 'tout' → l'album recommence ; 'un' → le titre se répète.
+  const [aleatoire, setAleatoire] = useState<boolean>(() => { try { return localStorage.getItem('dz_aleatoire') === '1'; } catch { return false; } });
+  const [repeter, setRepeter] = useState<'non' | 'tout' | 'un'>(() => {
+    try { const v = localStorage.getItem('dz_repeter'); return v === 'tout' || v === 'un' ? v : 'non'; } catch { return 'non'; }
+  });
+  useEffect(() => { try { localStorage.setItem('dz_aleatoire', aleatoire ? '1' : '0'); localStorage.setItem('dz_repeter', repeter); } catch { /* ignore */ } }, [aleatoire, repeter]);
+  // Ordre de lecture : normal, ou mélangé (en partant du titre en cours)
+  const melanger = (depart: number) => {
+    const reste = files.map((_, i) => i).filter(i => i !== depart);
+    for (let i = reste.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [reste[i], reste[j]] = [reste[j], reste[i]]; }
+    return [depart, ...reste];
+  };
+  const ordreRef = useRef<number[]>([]);
+  useEffect(() => { ordreRef.current = aleatoire ? melanger(idx) : files.map((_, i) => i); }, [aleatoire, files.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ordre = () => (ordreRef.current.length === files.length ? ordreRef.current : files.map((_, i) => i));
+  const indexSuivant = (): number | null => {
+    const o = ordre(); const p = o.indexOf(idx);
+    if (p >= 0 && p < o.length - 1) return o[p + 1];
+    if (repeter === 'tout' && files.length > 0) {
+      if (aleatoire) { ordreRef.current = melanger(o[0] === idx && files.length > 1 ? o[1] : o[0]); return ordreRef.current[0]; }
+      return o[0];
+    }
+    return null;
+  };
+  const indexPrecedent = (): number | null => {
+    const o = ordre(); const p = o.indexOf(idx);
+    if (p > 0) return o[p - 1];
+    if (repeter === 'tout' && files.length > 0) return o[o.length - 1];
+    return null;
+  };
+  const allerA = (i: number) => {
+    streamStart.current = Date.now() / 1000;
+    setPlaying(true);
+    if (i === idx) { if (ref.current) { ref.current.currentTime = 0; ref.current.play().catch(() => setPlaying(false)); } return; }
+    setIdx(i);
+    if (ref.current) ref.current.play().catch(() => setPlaying(false));
+  };
+  const aSuivant = ordre().indexOf(idx) < files.length - 1 || repeter === 'tout';
+  const aPrecedent = ordre().indexOf(idx) > 0 || repeter === 'tout';
+
   const prev = () => {
-    if (idx > 0) { setIdx(i => i - 1); setPlaying(true); streamStart.current = Date.now() / 1000; if (ref.current) ref.current.play().catch(()=>setPlaying(false)); }
+    // Plus de 3 s écoutées : on revient au début du titre, comme partout
+    if (ref.current && ref.current.currentTime > 3) { ref.current.currentTime = 0; return; }
+    const i = indexPrecedent(); if (i !== null) allerA(i);
   };
 
   const next = () => {
-    if (idx < files.length - 1) { setIdx(i => i + 1); setPlaying(true); streamStart.current = Date.now() / 1000; if (ref.current) ref.current.play().catch(()=>setPlaying(false)); }
+    const i = indexSuivant(); if (i !== null) allerA(i);
   };
 
   // ── MEDIA SESSION — expose la piste courante à l'OS (écran de verrouillage,
@@ -1200,23 +1253,23 @@ export function AudioPlayer({ files, onStream, onPlay, onDownload, onPlayingChan
         onEnded={() => {
           if (extraitActif) { if (!finExtrait) terminerExtrait(); return; }
           if (onStream) onStream(cur?.name || 'Piste ' + (idx + 1), ref.current?.duration || 0);
-          if (idx < files.length - 1) {
-            setIdx(i => i + 1);
-            setPlaying(true);
-          } else { setPlaying(false); stopLevelLoop(); if (onFinAlbum) onFinAlbum(); }
+          if (repeter === 'un') { allerA(idx); return; }
+          const suivant = indexSuivant();
+          if (suivant !== null) allerA(suivant);
+          else { setPlaying(false); stopLevelLoop(); if (onFinAlbum) onFinAlbum(); }
         }}
         preload="auto" />
 
       {/* LIGNE COMPACTE : play + titre + hamburger */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-        <button onClick={prev} disabled={idx === 0}
-          style={{ background: 'none', border: 'none', color: idx === 0 ? 'rgba(120,160,220,0.2)' : C.textSoft, fontSize: 16, cursor: idx === 0 ? 'default' : 'pointer', padding: 2, flexShrink: 0 }}>⏮</button>
+        <button onClick={prev} disabled={!aPrecedent && ct <= 3}
+          style={{ background: 'none', border: 'none', color: !aPrecedent && ct <= 3 ? 'rgba(120,160,220,0.2)' : C.textSoft, fontSize: 16, cursor: !aPrecedent && ct <= 3 ? 'default' : 'pointer', padding: 2, flexShrink: 0 }}>⏮</button>
         <button id="btn-play" onClick={toggle}
           style={{ width: 42, height: 42, borderRadius: 99, border: 'none', background: 'linear-gradient(135deg, '+C.blue+', #0050d0)', color: '#fff', fontSize: 17, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 3px 14px rgba(10,132,255,0.5)', flexShrink: 0 }}>
           {playing ? '⏸' : '▶'}
         </button>
-        <button onClick={next} disabled={idx === files.length - 1}
-          style={{ background: 'none', border: 'none', color: idx === files.length - 1 ? 'rgba(120,160,220,0.2)' : C.textSoft, fontSize: 16, cursor: idx === files.length - 1 ? 'default' : 'pointer', padding: 2, flexShrink: 0 }}>⏭</button>
+        <button onClick={next} disabled={!aSuivant}
+          style={{ background: 'none', border: 'none', color: !aSuivant ? 'rgba(120,160,220,0.2)' : C.textSoft, fontSize: 16, cursor: !aSuivant ? 'default' : 'pointer', padding: 2, flexShrink: 0 }}>⏭</button>
 
         {/* Titre + temps */}
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -1277,11 +1330,33 @@ export function AudioPlayer({ files, onStream, onPlay, onDownload, onPlayingChan
         <div style={{ height: '100%', width: progress + '%', background: 'linear-gradient(90deg, '+C.blue+', '+C.blueLite+')', borderRadius: 99, transition: 'width .1s' }} />
       </div>
 
+      {/* ALÉATOIRE · RÉPÉTER — boutons en relief, allumés en bleu */}
+      {!extraitActif && (
+        <div style={{ display: 'flex', justifyContent: 'center', gap: 10, marginTop: 10 }}>
+          {files.length > 1 && (
+            <button onClick={() => setAleatoire(a => !a)} title="Lecture aléatoire" aria-pressed={aleatoire}
+              style={boutonMode(aleatoire)}>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+              Aléatoire
+            </button>
+          )}
+          <button onClick={() => setRepeter(r => r === 'non' ? 'tout' : r === 'tout' ? 'un' : 'non')}
+            title={repeter === 'un' ? 'Répéter ce titre' : repeter === 'tout' ? 'Répéter tout' : 'Répéter'} aria-pressed={repeter !== 'non'}
+            style={boutonMode(repeter !== 'non')}>
+            <span style={{ position: 'relative', display: 'inline-flex' }}>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+              {repeter === 'un' && <span style={{ position: 'absolute', top: -6, right: -7, fontSize: 9, fontWeight: 900, background: '#fff', color: C.blue, borderRadius: 99, width: 12, height: 12, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>1</span>}
+            </span>
+            {repeter === 'un' ? 'Ce titre' : repeter === 'tout' ? 'En boucle' : 'Répéter'}
+          </button>
+        </div>
+      )}
+
       {/* PLAYLIST déroulante (hamburger) */}
       {showPlaylist && files.length > 1 && (
         <div style={{ marginTop: 12, borderTop: '1px solid '+C.border, paddingTop: 10, maxHeight: 200, overflowY: 'auto' }}>
           {files.map((f, i) => (
-            <div key={i} onClick={() => { setIdx(i); setPlaying(true); streamStart.current = Date.now() / 1000; }}
+            <div key={i} onClick={() => allerA(i)}
               style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 8, cursor: 'pointer', background: i === idx ? 'rgba(10,132,255,0.15)' : 'transparent', marginBottom: 2 }}>
               <span style={{ color: i === idx ? C.blueLite : C.textSoft, fontSize: 12, fontWeight: 700, minWidth: 18, textAlign: 'center' }}>
                 {i === idx && playing ? '▶' : (i + 1)}

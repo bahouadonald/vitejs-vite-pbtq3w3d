@@ -19,6 +19,7 @@ import {
   logTx, lancerPaiementGeniusPay, MSG_INVIT_ARTISTE, tabStyle, badgeStyle, formatSize,
   COIN_OSCART_SYMBOLE, KIFFEMENTS, CATEGORIES_AUDIO, CATEGORIES_VIDEO, PRIX_PUBLICATION,
   generatePochettes,
+  scansUtilises,
 } from '../lib/utils';
 import {
   WhatsAppLink, BoutonResetAdmin, ChangerMotDePasse, cleanName, Logo, SIGNATURES, Lien,
@@ -1699,7 +1700,7 @@ export function ArtistFolder({ artist, qrcodes, activeCount, lockedCount, onEdit
       {open && (
         <div style={{ border: '1px solid #c8d8ef', borderTop: 'none', borderRadius: '0 0 12px 12px', overflow: 'hidden' }}>
           {qrcodes.slice(0, visibles).map((q, i) => {
-            const isLocked = q.status === 'locked' || (q.usedScans || 0) >= (q.totalScans || 1);
+            const isLocked = q.status === 'locked' || scansUtilises(q) >= (q.totalScans || 1);
             return (
               <div key={q.id} style={{ padding: '16px 18px', borderTop: i === 0 ? 'none' : '1px solid #dce6f7', background: isLocked ? '#fffdf5' : '#fafcff' }}>
                 <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'flex-start' }}>
@@ -1717,10 +1718,10 @@ export function ArtistFolder({ artist, qrcodes, activeCount, lockedCount, onEdit
                     </div>
                     <p style={{ color: '#5a7090', fontSize: 12, marginBottom: 4 }}>{q.type} · {(q.price || 0).toLocaleString()} FCFA</p>
                     <p style={{ color: '#8098b8', fontSize: 11, marginBottom: 6 }}>
-                      {q.fileCount || 0} fichier(s) · {q.usedScans || 0}/{q.totalScans || 0} scans · {(q.downloads !== undefined ? q.downloads : (q.usedScans || 0))} DL · {q.visits || 0} visites · {q.streams || 0} streams
+                      {q.fileCount || 0} fichier(s) · {scansUtilises(q)}/{q.totalScans || 0} scans · {(q.downloads !== undefined ? q.downloads : (q.usedScans || 0))} DL · {q.visits || 0} visites · {q.streams || 0} streams
                     </p>
                     <div style={{ height: 3, background: '#dce6f7', borderRadius: 99, marginBottom: 4 }}>
-                      <div style={{ height: '100%', width: Math.min(100, Math.round(((q.usedScans || 0) / (q.totalScans || 1)) * 100)) + '%', background: isLocked ? '#f04a6a' : '#1a6bff', borderRadius: 99 }} />
+                      <div style={{ height: '100%', width: Math.min(100, Math.round((scansUtilises(q) / (q.totalScans || 1)) * 100)) + '%', background: isLocked ? '#f04a6a' : '#1a6bff', borderRadius: 99 }} />
                     </div>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
                       {q.streams > 0 && <span style={{ fontSize: 10, padding: '2px 7px', borderRadius: 6, background: '#f5f8ff', color: '#b07a00' }}>{q.streams} streams</span>}
@@ -2726,16 +2727,13 @@ export function AdminPage() {
     if (editCover.startsWith('blob:')) { alert('L\'image n\'a pas fini de s\'envoyer. Réessayez dans un instant.'); return; }
     const newTotal = parseInt(editScans) || editModal.totalScans;
     const newPriceVal = parseInt(editPrice) || editModal.price;
-    // Scans réellement utilisés = le titre le plus téléchargé (1 scan = l'album entier)
-    const m = editModal.dlParTitre || {};
-    const vals = Object.values(m).filter((v: any) => typeof v === 'number') as number[];
-    const utilises = vals.length ? Math.max(...vals)
-      : (editModal.titresTelecharges || []).length ? 1 : (editModal.usedScans || 0);
+    // Scans réellement utilisés (1 scan = 1 contenant par personne)
+    const utilises = scansUtilises(editModal);
     const contenu = { price: newPriceVal, files: editFiles, fileCount: editFiles.length, whatsapp: editWhatsapp, coverUrl: editCover };
     setEditEnCours('Enregistrement...');
     try {
       await updateDoc(doc(db, 'qrcodes', editModal.id), {
-        ...contenu, totalScans: newTotal, usedScans: utilises,
+        ...contenu, totalScans: newTotal, usedScans: utilises, comptage: 'personne',
         status: utilises < newTotal ? 'active' : 'locked',
       });
       // Appliquer le contenu (titres, pochette, prix, WhatsApp) à tous les
@@ -2905,7 +2903,7 @@ export function AdminPage() {
   );
   
   const pendingPay = payments.filter(p => p.status === 'pending');
-  const lockedQRs = qrcodes.filter(q => q.status === 'locked' || (q.usedScans || 0) >= (q.totalScans || 1));
+  const lockedQRs = qrcodes.filter(q => q.status === 'locked' || scansUtilises(q) >= (q.totalScans || 1));
 
   // Grouper QR codes par artiste
   const groupedQRs = (() => {
@@ -2916,7 +2914,7 @@ export function AdminPage() {
       groups[artist].push(q);
     });
     return Object.entries(groups).map(([artist, qs]) => {
-      const lockedCount = qs.filter((q: any) => q.status === 'locked' || (q.usedScans || 0) >= (q.totalScans || 1)).length;
+      const lockedCount = qs.filter((q: any) => q.status === 'locked' || scansUtilises(q) >= (q.totalScans || 1)).length;
       return { artist, qs, activeCount: qs.length - lockedCount, lockedCount };
     });
   })();
@@ -3076,7 +3074,7 @@ export function AdminPage() {
               <div><label style={S.lbl}>Prix (FCFA)</label><input style={S.inp} type="number" value={editPrice} onChange={e => setEditPrice(e.target.value)} /></div>
               <div><label style={S.lbl}>Nb scans total</label><input style={S.inp} type="number" value={editScans} onChange={e => setEditScans(e.target.value)} /></div>
             </div>
-            {parseInt(editScans) > (editModal.usedScans || 0) && (editModal.usedScans || 0) >= editModal.totalScans && (
+            {parseInt(editScans) > scansUtilises(editModal) && scansUtilises(editModal) >= editModal.totalScans && (
               <div style={{ background: '#eaf1ff', border: '1px solid #4da6ff', borderRadius: 8, padding: 10, marginBottom: 12, fontSize: 12, color: '#1a6bff' }}>✓ QR sera reactive</div>
             )}
 

@@ -502,3 +502,15 @@ export async function generatePochettes(
   if (versoUrl) URL.revokeObjectURL(versoUrl);
 }
 
+
+// Scans utilisés d'un support QR (règle : 1 scan = 1 contenant par personne).
+// Les anciens supports comptaient 1 scan PAR TITRE téléchargé : on ramène ce
+// chiffre au nombre de personnes (scans ÷ nombre de titres, au moins 1).
+export function scansUtilises(qr: any): number {
+  if (!qr) return 0;
+  const u = qr.usedScans || 0;
+  if (qr.comptage === 'personne') return u;
+  const nb = (qr.files || []).length;
+  if ((qr.titresTelecharges || []).length > 0 && nb > 1) return Math.max(1, Math.ceil(u / nb));
+  return u;
+}
