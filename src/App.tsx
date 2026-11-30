@@ -511,8 +511,11 @@ function CarteSortie({ s, cible }: { s: any, cible?: boolean }) {
           uid: user.uid, email: user.email, nom: user.displayName,
         }),
       });
-      if (!res.ok) { const err = await res.json(); throw new Error(err.error || 'Erreur serveur'); }
-      const { url } = await res.json();
+      const corps = await res.text();
+      let rep: any = {};
+      try { rep = JSON.parse(corps); } catch { throw new Error(`Paiement indisponible pour le moment (code ${res.status}). Réessaie dans un instant.`); }
+      if (!res.ok || !rep.url) throw new Error(rep.error || 'Erreur serveur');
+      const { url } = rep;
       window.location.href = url;
     } catch (e:any) {
       setMsg('Erreur : ' + e.message);

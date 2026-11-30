@@ -8,7 +8,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import type { CSSProperties } from 'react';
 import { auth, db } from '../firebase';
 import {
-  collection, addDoc, doc, updateDoc, deleteDoc, setDoc, getDocs, onSnapshot, query, orderBy, where, limit,
+  collection, addDoc, doc, updateDoc, deleteDoc, setDoc, getDocs, onSnapshot, query, orderBy, where, limit, writeBatch,
 } from 'firebase/firestore';
 import { signInWithEmailAndPassword, signOut, onAuthStateChanged } from 'firebase/auth';
 import { QRCodeSVG, QRCodeCanvas } from 'qrcode.react';
@@ -2441,6 +2441,7 @@ export function AdminPage() {
   const [editScans, setEditScans] = useState('');
   const [editPrice, setEditPrice] = useState('');
   const [editWhatsapp, setEditWhatsapp] = useState('');
+  const [editTousSupports, setEditTousSupports] = useState(true);
   const [editFiles, setEditFiles] = useState<any[]>([]);
   const [editCover, setEditCover] = useState('');
   const [editCoverUploading, setEditCoverUploading] = useState(false);
@@ -2673,7 +2674,7 @@ export function AdminPage() {
   const openEdit = (q: any) => {
     setEditModal(q); setEditPrice(String(q.price)); setEditScans(String(q.totalScans));
     setEditWhatsapp(q.whatsapp || ''); setEditFiles(q.files || []); setAddFiles(null); setEditUploadMsg('');
-    setEditCover(q.coverUrl || ''); setEditCoverUploading(false);
+    setEditCover(q.coverUrl || ''); setEditCoverUploading(false); setEditTousSupports(true);
   };
 
   // Upload d'une nouvelle image de pochette (change juste l'image, garde tout le reste)
@@ -2705,30 +2706,65 @@ export function AdminPage() {
     setEditUploadMsg(uploaded.length + ' fichier(s) ajoute(s) !'); setEditUploading(false);
   };
 
+  // Tous les supports QR du même album (même artiste + même titre d'album),
+  // y compris ceux générés en série depuis ce QR.
+  const supportsDuMemeAlbum = (q: any) => {
+    if (!q) return [] as any[];
+    const memeArtiste = (x: any) => (q.artistEmail && x.artistEmail)
+      ? x.artistEmail.toLowerCase() === q.artistEmail.toLowerCase()
+      : (x.artist || '') === (q.artist || '');
+    const racine = q.bulkParent || q.qrId;
+    return qrcodes.filter((x: any) => x.id !== q.id && (
+      (x.label === q.label && memeArtiste(x)) || x.bulkParent === racine || x.qrId === racine
+    ));
+  };
+
+  const [editEnCours, setEditEnCours] = useState('');
   const saveEdit = async () => {
     if (!editModal) return;
     if (editCoverUploading) { alert('Patientez, l\'image est en cours d\'envoi...'); return; }
     if (editCover.startsWith('blob:')) { alert('L\'image n\'a pas fini de s\'envoyer. Réessayez dans un instant.'); return; }
     const newTotal = parseInt(editScans) || editModal.totalScans;
     const newPriceVal = parseInt(editPrice) || editModal.price;
-    await updateDoc(doc(db, 'qrcodes', editModal.id), {
-      price: newPriceVal, totalScans: newTotal,
-      files: editFiles, fileCount: editFiles.length, whatsapp: editWhatsapp,
-      coverUrl: editCover,
-      status: (editModal.usedScans || 0) < newTotal ? 'active' : 'locked',
-    });
-    // Synchroniser prix, image ET fichier(s) dans publicLinks + decouvrir via
-    // publicLinkId du qrcode — avant, un remplacement de fichier ne se
-    // répercutait jamais sur Découvrir/le lien public, seuls prix et pochette
-    // l'étaient.
-    const pid = editModal.publicLinkId || editModal.qrId;
-    if (pid) {
-      const plSnap = await getDocs(query(collection(db,'publicLinks'), where('publicLinkId','==',pid)));
-      for (const d of plSnap.docs) await updateDoc(doc(db,'publicLinks',d.id), { price: newPriceVal, coverUrl: editCover, files: editFiles });
-      const dSnap = await getDocs(query(collection(db,'decouvrir'), where('publicLinkId','==',pid)));
-      for (const d of dSnap.docs) await updateDoc(doc(db,'decouvrir',d.id), { price: newPriceVal, coverUrl: editCover, files: editFiles });
+    // Scans réellement utilisés = le titre le plus téléchargé (1 scan = l'album entier)
+    const m = editModal.dlParTitre || {};
+    const vals = Object.values(m).filter((v: any) => typeof v === 'number') as number[];
+    const utilises = vals.length ? Math.max(...vals)
+      : (editModal.titresTelecharges || []).length ? 1 : (editModal.usedScans || 0);
+    const contenu = { price: newPriceVal, files: editFiles, fileCount: editFiles.length, whatsapp: editWhatsapp, coverUrl: editCover };
+    setEditEnCours('Enregistrement...');
+    try {
+      await updateDoc(doc(db, 'qrcodes', editModal.id), {
+        ...contenu, totalScans: newTotal, usedScans: utilises,
+        status: utilises < newTotal ? 'active' : 'locked',
+      });
+      // Appliquer le contenu (titres, pochette, prix, WhatsApp) à tous les
+      // autres supports du même album — le nombre de scans reste propre à chaque support.
+      let nbAutres = 0;
+      if (editTousSupports) {
+        const autres = supportsDuMemeAlbum(editModal);
+        for (let i = 0; i < autres.length; i += 400) {
+          const b = writeBatch(db);
+          autres.slice(i, i + 400).forEach((x: any) => b.update(doc(db, 'qrcodes', x.id), contenu));
+          await b.commit();
+          nbAutres += Math.min(400, autres.length - i);
+          setEditEnCours(`Mise à jour des supports... ${nbAutres}/${autres.length}`);
+        }
+      }
+      // Synchroniser prix, image ET fichier(s) dans publicLinks + decouvrir
+      const pid = editModal.publicLinkId || editModal.qrId;
+      if (pid) {
+        const plSnap = await getDocs(query(collection(db,'publicLinks'), where('publicLinkId','==',pid)));
+        for (const d of plSnap.docs) await updateDoc(doc(db,'publicLinks',d.id), { price: newPriceVal, coverUrl: editCover, files: editFiles });
+        const dSnap = await getDocs(query(collection(db,'decouvrir'), where('publicLinkId','==',pid)));
+        for (const d of dSnap.docs) await updateDoc(doc(db,'decouvrir',d.id), { price: newPriceVal, coverUrl: editCover, files: editFiles });
+      }
+      setEditModal(null);
+      setMsg(nbAutres > 0 ? `QR mis à jour, ainsi que ${nbAutres} autre(s) support(s) de cet album !` : 'QR mis à jour !');
+    } catch (e: any) {
+      alert('Erreur : ' + (e?.message || e));
     }
-    setEditModal(null); setMsg('QR mis à jour !');
+    setEditEnCours('');
   };
 
   const generateBulkQRs = async () => {
@@ -3083,9 +3119,19 @@ export function AdminPage() {
               )}
               {editUploadMsg && !editUploading && <p style={{ color: '#1a6bff', fontSize: 12, marginTop: 8 }}>{editUploadMsg}</p>}
             </div>
+            {supportsDuMemeAlbum(editModal).length > 0 && (
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, background: '#eaf1ff', border: '1px solid #4da6ff', borderRadius: 10, padding: 12, marginBottom: 14, cursor: 'pointer' }}>
+                <input type="checkbox" checked={editTousSupports} onChange={e => setEditTousSupports(e.target.checked)} style={{ marginTop: 3 }} />
+                <span style={{ fontSize: 13, color: '#0a2a66' }}>
+                  <b>Appliquer à tous les supports QR de cet album</b> ({supportsDuMemeAlbum(editModal).length} autre(s))<br />
+                  <span style={{ fontSize: 11, color: '#5a7090' }}>Titres, pochette, prix et WhatsApp. Le nombre de scans reste propre à chaque support.</span>
+                </span>
+              </label>
+            )}
+            {editEnCours && <p style={{ color: '#1a6bff', fontSize: 12, marginBottom: 10 }}>{editEnCours}</p>}
             <div style={{ display: 'flex', gap: 10 }}>
               <button style={{ ...S.btn2, flex: 1 }} onClick={() => setEditModal(null)}>Annuler</button>
-              <button style={{ ...S.btn, flex: 2 }} onClick={saveEdit}>Sauvegarder</button>
+              <button style={{ ...S.btn, flex: 2 }} disabled={!!editEnCours} onClick={saveEdit}>Sauvegarder</button>
             </div>
           </div>
         </div>

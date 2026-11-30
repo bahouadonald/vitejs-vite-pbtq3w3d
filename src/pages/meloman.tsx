@@ -8,7 +8,7 @@ import { useNavigate, useParams, useLocation, Link } from 'react-router-dom';
 import type { CSSProperties } from 'react';
 import { auth, db } from '../firebase';
 import {
-  collection, addDoc, doc, updateDoc, deleteDoc, onSnapshot, query, where, getDocs, arrayUnion, increment,
+  collection, addDoc, doc, updateDoc, deleteDoc, onSnapshot, query, where, getDocs, increment,
   orderBy, limit,
 } from 'firebase/firestore';
 import {
@@ -27,6 +27,38 @@ import {
 } from '../components/player';
 import { AchatWidget } from '../components/achat';
 import { PubOverlay, AdminPage } from './admin';
+
+// ── Comptage des téléchargements gratuits d'un support QR ──
+// Règle : 1 scan = 1 téléchargement du contenu du support. Pour un album,
+// la personne télécharge tout l'album pour 1 scan ; pour un titre, 1 titre.
+// On compte donc PAR TITRE (dlParTitre) et le nombre de scans utilisés est le
+// maximum de ces compteurs. Augmenter le nombre de scans dans l'admin rend
+// automatiquement les titres de nouveau téléchargeables.
+export const cleTitre = (nom: string) => (nom || 'titre').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+export function compteTitre(qr: any, nom: string): number {
+  const m = qr?.dlParTitre || {};
+  const k = cleTitre(nom);
+  if (typeof m[k] === 'number') return m[k];
+  // Ancien système : le titre figurait dans la liste partagée = 1 téléchargement
+  return (qr?.titresTelecharges || []).includes(nom) ? 1 : 0;
+}
+export function scansUtilises(qr: any): number {
+  const files = qr?.files || [];
+  if (files.length === 0) return 0;
+  if (!qr?.dlParTitre && !(qr?.titresTelecharges || []).length) return qr?.usedScans || 0;
+  return Math.max(0, ...files.map((f: any) => compteTitre(qr, f.name)));
+}
+// Titres déjà téléchargés par CETTE personne (sur cet appareil) pour ce support
+const cleLocale = (qrId: string) => 'dz_dl_titres_' + qrId;
+function lireTitresLocaux(qrId: string): string[] {
+  try { return JSON.parse(localStorage.getItem(cleLocale(qrId)) || '[]'); } catch { return []; }
+}
+function ajouterTitreLocal(qrId: string, nom: string) {
+  try {
+    const l = lireTitresLocaux(qrId);
+    if (!l.includes(nom)) localStorage.setItem(cleLocale(qrId), JSON.stringify([...l, nom]));
+  } catch { /* ignore */ }
+}
 
 // Petit bouton "payant" compact pour UN titre précis déjà téléchargé
 // gratuitement — se déplie en widget d'achat juste pour ce fichier-là,
@@ -91,7 +123,7 @@ export function FanPage() {
       qrDocId.current = docId;
       const data = { id: docId, ...snap.docs[0].data() } as any;
       setQrData(data);
-      setTitresTelDejaFaits(data.titresTelecharges || []);
+      setTitresTelDejaFaits(lireTitresLocaux(qrId || ''));
       // Chercher la page bio publique de l'artiste (si elle existe) pour le bouton "Voir la bio"
       // + lire le réglage « Lecture partielle » de l'artiste (vérifié à chaque
       // scan : s'applique donc aussi aux pochettes déjà imprimées).
@@ -118,6 +150,16 @@ export function FanPage() {
     };
     load();
   }, [qrId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Mises à jour en direct : une modification faite dans l'admin (titres,
+  // pochette, prix, nombre de scans) apparaît sans recharger la page.
+  useEffect(() => {
+    if (step !== 'ready' || !qrDocId.current) return;
+    const unsub = onSnapshot(doc(db, 'qrcodes', qrDocId.current), (d) => {
+      if (d.exists()) setQrData((prev: any) => ({ ...(prev || {}), id: d.id, ...d.data() }));
+    }, () => { /* ignore */ });
+    return unsub;
+  }, [step]);
 
   // ── Ajouter à la Zikothèque (appelé après connexion confirmée) ──
   const doAddToZiko = async (uid: string) => {
@@ -196,10 +238,13 @@ export function FanPage() {
   const markAsDownloaded = async () => {
     if (!qrData || downloaded || !qrDocId.current) return;
     setDownloaded(true);
-    const newUsed = (qrData.usedScans || 0) + 1;
     try {
+      const parTitre: any = {};
+      (qrData.files || []).forEach((x: any) => { parTitre[cleTitre(x.name)] = compteTitre(qrData, x.name) + 1; });
+      (qrData.files || []).forEach((x: any) => ajouterTitreLocal(qrId || '', x.name));
       await updateDoc(doc(db, 'qrcodes', qrDocId.current), {
-        usedScans: newUsed, downloads: (qrData.downloads || 0) + 1,
+        dlParTitre: parTitre,
+        usedScans: scansUtilises(qrData) + 1, downloads: (qrData.downloads || 0) + 1,
         // On ne bloque plus jamais — le DL devient payant quand épuisé
         status: 'active',
       });
@@ -224,19 +269,31 @@ export function FanPage() {
   const telechargerTitre = async (f: any) => {
     if (!qrData || !qrDocId.current) return;
     const nom = f.name;
-    if (titresTelDejaFaits.includes(nom)) return; // déjà fait, le bouton payant a pris le relais
+    if (titresTelDejaFaits.includes(nom)) return; // déjà fait par cette personne → bouton payant
+    if (qrData.totalScans > 0 && compteTitre(qrData, nom) >= qrData.totalScans) return; // quota de ce titre atteint
 
     const a = document.createElement('a');
     a.href = f.url.replace('/upload/','/upload/fl_attachment/');
     a.download = f.name; document.body.appendChild(a); a.click(); document.body.removeChild(a);
 
     setTitresTelDejaFaits(prev => [...prev, nom]); // bascule immédiate, pas d'attente réseau
+    ajouterTitreLocal(qrId || '', nom);
     try {
-      await updateDoc(doc(db,'qrcodes',qrDocId.current), {
-        titresTelecharges: arrayUnion(nom),
-        usedScans: increment(1), downloads: increment(1),
-        status: 'active',
-      });
+      // Compteur du titre ; on reporte aussi l'ancien comptage (liste partagée)
+      // la première fois, pour ne rien perdre.
+      const nouveau = compteTitre(qrData, nom) + 1;
+      const maj: any = { downloads: increment(1), status: 'active' };
+      if (!qrData.dlParTitre) {
+        const init: any = {};
+        (qrData.files || []).forEach((x: any) => { init[cleTitre(x.name)] = compteTitre(qrData, x.name); });
+        init[cleTitre(nom)] = nouveau;
+        maj.dlParTitre = init;
+      } else {
+        maj['dlParTitre.' + cleTitre(nom)] = increment(1);
+      }
+      const autres = (qrData.files || []).filter((x: any) => x.name !== nom).map((x: any) => compteTitre(qrData, x.name));
+      maj.usedScans = Math.max(nouveau, ...autres, 0);
+      await updateDoc(doc(db,'qrcodes',qrDocId.current), maj);
       const u = auth.currentUser;
       if (qrData.artistEmail) {
         await envoyerNotification({
@@ -384,7 +441,7 @@ export function FanPage() {
               // qu'un lien public existe aussi en parallèle pour ce même contenu n'a
               // aucune importance ici. Seul le nombre de scans définis compte.
               const isPrivateQR = qrData.totalScans > 0;
-              const dlsEpuises = isPrivateQR && (qrData.usedScans || 0) >= (qrData.totalScans || 0);
+              const dlsEpuises = isPrivateQR && scansUtilises(qrData) >= (qrData.totalScans || 0);
 
               // Bouton "Télécharger l'album complet" du haut RETIRÉ (doublon) — seul le bouton Télécharger du bas est conservé
               if (isPrivateQR && !dlsEpuises) return null;
@@ -449,14 +506,14 @@ export function FanPage() {
                 précis a été téléchargé gratuitement une fois, SON bouton
                 bascule en payant (lui seul), sans recharger la page ni
                 toucher aux autres titres de la liste. ── */}
-            {qrData.files?.length > 0 && !(qrData.totalScans > 0 && (qrData.usedScans || 0) >= (qrData.totalScans || 0)) && (
+            {qrData.files?.length > 0 && !(qrData.totalScans > 0 && scansUtilises(qrData) >= (qrData.totalScans || 0)) && (
               <div id="zone-telechargement" style={{ marginBottom:20, borderRadius:12 }}>
                 <p style={{ color:'#4a5878', fontSize:10, fontWeight:700, letterSpacing:2, marginBottom:10, textTransform:'uppercase' }}>
                   {qrData.files.length > 1 ? `${qrData.files.length} titres` : 'Titre'}
                 </p>
                 <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
                   {qrData.files.map((f:any, i:number) => {
-                    const dejaFait = titresTelDejaFaits.includes(f.name);
+                    const dejaFait = titresTelDejaFaits.includes(f.name) || (qrData.totalScans > 0 && compteTitre(qrData, f.name) >= qrData.totalScans);
                     return (
                       <div key={i} style={{ display:'flex', flexWrap:'wrap', alignItems:'center', gap:10, padding:'10px 14px', borderRadius:12, background:'rgba(255,255,255,0.03)', border:'1px solid '+C.border }}>
                         <p style={{ flex:1, color:C.text, fontSize:13, fontWeight:600, margin:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>

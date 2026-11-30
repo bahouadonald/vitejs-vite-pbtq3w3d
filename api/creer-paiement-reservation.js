@@ -61,7 +61,13 @@ export default async function handler(req, res) {
       }),
     });
 
-    const data = await reponse.json();
+    const brut = await reponse.text();
+    let data;
+    try { data = JSON.parse(brut); }
+    catch {
+      console.error('GeniusPay réponse non JSON', reponse.status, brut.slice(0, 300));
+      return res.status(502).json({ error: `Le service de paiement ne répond pas correctement (code ${reponse.status}). Réessaie dans un instant.` });
+    }
 
     if (!reponse.ok || !data.success) {
       return res.status(500).json({ error: data?.error?.message || 'Échec création paiement' });

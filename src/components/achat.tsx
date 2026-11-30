@@ -25,8 +25,8 @@ export async function compterTelechargementQrcode(qrId: string) {
       const ref0 = snap.docs[0];
       const d = ref0.data();
       await updateDoc(doc(db, 'qrcodes', ref0.id), {
+        // Un téléchargement PAYÉ ne consomme jamais les scans gratuits du support
         downloads: (d.downloads || 0) + 1,
-        usedScans: (d.usedScans || 0) + 1,
       });
     }
   } catch (e) { console.error('compterTelechargementQrcode', e); }
@@ -303,12 +303,11 @@ export function AchatWidget({ qrId, albumLabel, artistEmail, prix, files, extern
         }),
       });
 
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.error || 'Erreur serveur');
-      }
-
-      const { url } = await res.json();
+      const corps = await res.text();
+      let rep: any = {};
+      try { rep = JSON.parse(corps); } catch { throw new Error(`Paiement indisponible pour le moment (code ${res.status}). Réessaie dans un instant.`); }
+      if (!res.ok || !rep.url) throw new Error(rep.error || 'Erreur serveur');
+      const { url } = rep;
 
       // 3. Rediriger vers la page de paiement (Wave, Orange Money, MTN, carte...)
       // GeniusPay redirigera vers /fan/:qrId?paiement=succes après paiement
