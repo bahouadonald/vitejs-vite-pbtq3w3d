@@ -7,7 +7,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import type { CSSProperties } from 'react';
 import { auth, db } from '../firebase';
 import {
-  collection, onSnapshot, query, where, limit, getDocs,
+  collection, onSnapshot, query, where, limit, getDocs, addDoc,
 } from 'firebase/firestore';
 import {
   GoogleAuthProvider, signInWithPopup, updatePassword, EmailAuthProvider, reauthenticateWithCredential,
@@ -22,6 +22,7 @@ import { C, S, LOGO_B64, demanderResetPassword } from '../lib/utils';
 // ─────────────────────────────────────────────
 export function NomArtisteProfil({ artistEmail, artistName, style }: { artistEmail?: string, artistName?: string, style?: CSSProperties }) {
   const [cible, setCible] = useState('');
+  const [fiche, setFiche] = useState<any>(null);
   useEffect(() => {
     let actif = true;
     const q = artistEmail
@@ -32,6 +33,7 @@ export function NomArtisteProfil({ artistEmail, artistName, style }: { artistEma
       if (!actif || s.empty) return;
       const d = s.docs[0];
       setCible(d.data().slug || d.id);
+      setFiche({ id: d.id, ...d.data() });
     }).catch(() => {});
     return () => { actif = false; };
   }, [artistEmail, artistName]);
@@ -45,7 +47,40 @@ export function NomArtisteProfil({ artistEmail, artistName, style }: { artistEma
           Voir le profil
         </Link>
       )}
+      {fiche && <BoutonContacterArtiste fiche={fiche} nom={artistName} />}
     </span>
+  );
+}
+
+// ─────────────────────────────────────────────
+// BOUTON « CONTACTER L'ARTISTE » → WhatsApp de l'artiste (ou de son manager)
+// Numéro et affichage réglés dans l'admin (dossier de l'artiste).
+// Chaque clic est compté (collection visits, type « contactArtiste »).
+// ─────────────────────────────────────────────
+export function numeroWhatsApp(numero?: string) {
+  let n = (numero || '').replace(/[^0-9]/g, '');
+  if (n.startsWith('00')) n = n.slice(2);
+  if (n.length === 10 && !n.startsWith('225')) n = '225' + n; // numéro ivoirien saisi sans indicatif
+  return n;
+}
+
+export function BoutonContacterArtiste({ fiche, nom, style }: { fiche: any, nom?: string, style?: CSSProperties }) {
+  const numero = numeroWhatsApp(fiche?.contactWhatsapp);
+  if (!fiche || fiche.contactVisible !== true || numero.length < 8) return null;
+  const nomArtiste = nom || fiche.artistName || fiche.name || "l'artiste";
+  const message = `Bonjour, je vous contacte via Doniel Zik au sujet de ${nomArtiste}.`;
+  const lien = `https://wa.me/${numero}?text=${encodeURIComponent(message)}`;
+  return (
+    <a href={lien} target="_blank" rel="noopener noreferrer"
+      onClick={() => {
+        addDoc(collection(db, 'visits'), {
+          type: 'contactArtiste', artistId: fiche.id || '', artist: nomArtiste, ts: new Date().toISOString(),
+        }).catch(() => {});
+      }}
+      style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderRadius: 99, background: 'linear-gradient(135deg,#2be07a,#1aa855)', boxShadow: '0 3px 10px rgba(37,211,102,0.35), inset 0 1px 0 rgba(255,255,255,0.35)', color: '#fff', fontSize: 12, fontWeight: 800, textDecoration: 'none', ...style }}>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="#fff"><path d="M.057 24l1.687-6.163a11.867 11.867 0 01-1.587-5.945C.16 5.335 5.495 0 12.05 0a11.817 11.817 0 018.413 3.488 11.824 11.824 0 013.48 8.414c-.003 6.557-5.338 11.892-11.893 11.892a11.9 11.9 0 01-5.688-1.448L.057 24z"/></svg>
+      Contacter l'artiste
+    </a>
   );
 }
 

@@ -23,8 +23,59 @@ import {
 } from '../lib/utils';
 import {
   WhatsAppLink, BoutonResetAdmin, ChangerMotDePasse, cleanName, Logo, SIGNATURES, Lien,
-  OSCART_TO_FCFA, OSCART_TO_EUR, OSCART_TO_USD, PALIERS_CONCOURS_DEFAUT,
+  OSCART_TO_FCFA, OSCART_TO_EUR, OSCART_TO_USD, PALIERS_CONCOURS_DEFAUT, numeroWhatsApp,
 } from '../components/shared';
+
+// ─────────────────────────────────────────────
+// CONTACTER L'ARTISTE — réglage dans le dossier de l'artiste (admin)
+// Numéro WhatsApp (artiste ou manager) + affichage du bouton + nombre de clics.
+// ─────────────────────────────────────────────
+function ContactArtisteAdmin({ a, setMsg }: { a: any, setMsg: (m: string) => void }) {
+  const [numero, setNumero] = useState<string>(a.contactWhatsapp || '');
+  const [clics, setClics] = useState<number | null>(null);
+  useEffect(() => { setNumero(a.contactWhatsapp || ''); }, [a.id, a.contactWhatsapp]);
+  useEffect(() => {
+    if (!a.id) return;
+    const q = query(collection(db, 'visits'), where('type', '==', 'contactArtiste'), where('artistId', '==', a.id));
+    return onSnapshot(q, s => setClics(s.size), () => setClics(null));
+  }, [a.id]);
+  const enregistrer = async () => {
+    const propre = numero.trim();
+    if (propre === (a.contactWhatsapp || '')) return;
+    if (propre && numeroWhatsApp(propre).length < 8) { setMsg('Numéro WhatsApp invalide.'); return; }
+    try {
+      await updateDoc(doc(db, 'artists', a.id), { contactWhatsapp: propre });
+      setMsg(`${a.name} : numéro de contact ${propre ? 'enregistré' : 'retiré'}.`);
+    } catch { setMsg('Échec de la mise à jour, réessaie.'); }
+  };
+  const actif = a.contactVisible === true;
+  return (
+    <div style={{ marginTop: 10, padding: '10px 12px', borderRadius: 10, background: actif ? '#eafbf1' : '#f5f8ff', border: '1px solid ' + (actif ? '#7fd9a4' : '#dbe6f7') }}>
+      <p style={{ fontWeight: 800, fontSize: 13, color: '#1a2a44', margin: '0 0 6px' }}>📲 Contacter l'artiste (WhatsApp)</p>
+      <input value={numero} onChange={e => setNumero(e.target.value)} onBlur={enregistrer}
+        onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+        placeholder="+225 07 00 00 00 00 (artiste ou manager)" inputMode="tel"
+        style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 8, border: '1px solid #c8d6ee', fontSize: 13, marginBottom: 8 }} />
+      <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+        <input type="checkbox" checked={actif}
+          onChange={async e => {
+            const val = e.target.checked;
+            if (val && numeroWhatsApp(numero || a.contactWhatsapp).length < 8) { setMsg("Enregistre d'abord un numéro WhatsApp."); return; }
+            try {
+              if (numero.trim() !== (a.contactWhatsapp || '')) await updateDoc(doc(db, 'artists', a.id), { contactWhatsapp: numero.trim() });
+              await updateDoc(doc(db, 'artists', a.id), { contactVisible: val });
+              setMsg(`${a.name} : bouton « Contacter l'artiste » ${val ? 'affiché' : 'masqué'}.`);
+            } catch { setMsg('Échec de la mise à jour, réessaie.'); }
+          }}
+          style={{ width: 18, height: 18, accentColor: '#1aa855', cursor: 'pointer', flexShrink: 0 }} />
+        <span style={{ fontSize: 12, color: '#1a2a44', fontWeight: 700 }}>Afficher le bouton sur la fanpage et le profil</span>
+      </label>
+      <p style={{ color: '#8098b8', fontSize: 11, margin: '6px 0 0' }}>
+        {clics === null ? '' : `${clics} personne${clics > 1 ? 's ont' : ' a'} cliqué sur « Contacter l'artiste ».`}
+      </p>
+    </div>
+  );
+}
 
 // ─────────────────────────────────────────────
 // SIGNATURES ARTISTE TAB — voir donateurs + offrir signature
@@ -1643,6 +1694,9 @@ export function ArtistesTab({ db, qrcodes, canDelete }: { db: any, qrcodes: any[
               </span>
             </label>
 
+            {/* CONTACTER L'ARTISTE — numéro WhatsApp (artiste ou manager) */}
+            <ContactArtisteAdmin a={a} setMsg={setMsg} />
+
             {/* Stats rapides */}
             {artistQRs.length > 0 && (
               <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr 1fr', gap:8, marginTop:12 }}>
@@ -2557,7 +2611,7 @@ export function AdminPage() {
       setAudienceStats(prev => ({ ...prev, kiffements: s.size }));
     });
     const uVisites = onSnapshot(collection(db, 'visits'), s => {
-      setAudienceStats(prev => ({ ...prev, visites: s.size }));
+      setAudienceStats(prev => ({ ...prev, visites: s.docs.filter(d => d.data().type !== 'contactArtiste').length }));
     });
 
     return () => { u1(); u2(); u3(); u4(); u5(); uArtistes(); uMelomanes(); uStreams(); uVentes(); uKiffements(); uVisites(); };

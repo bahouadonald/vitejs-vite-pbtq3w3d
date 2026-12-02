@@ -32,7 +32,7 @@ import {
   RechargeDeviseSelector, SIGNATURES, SignatureShowcase, optimizeCloudinaryUrl, OSCART_TO_FCFA,
   OSCART_TO_EUR, OSCART_TO_USD, DEVISE_PAR_PAYS, INFO_DEVISE, PALIERS_CONCOURS_DEFAUT, formatOscart,
   useDeviseLocale, useNotifsNonLues, Lien, VignetteFiltreEnDirect, Logo, BadgeNotif, NomArtisteProfil,
-  NavBas, BoutonProfil,
+  NavBas, BoutonProfil, BoutonContacterArtiste,
 } from './components/shared';
 import { StudioVocalPresentation, ConditionsStudioPage } from './pages/studio-vocal';
 import {
@@ -6531,10 +6531,10 @@ function ArtisteBioPage() {
         // Profil retrouvé par son slug, ou à défaut par l'identifiant de la fiche
         // (les artistes sans bio n'ont pas encore de slug).
         const snap = await getDocs(query(collection(db,'artists'), where('slug','==',slug)));
-        let data: any = snap.empty ? null : snap.docs[0].data();
+        let data: any = snap.empty ? null : { id: snap.docs[0].id, ...snap.docs[0].data() };
         if (!data && slug) {
           const parId = await getDoc(doc(db,'artists',slug)).catch(() => null);
-          if (parId && parId.exists()) data = parId.data();
+          if (parId && parId.exists()) data = { id: parId.id, ...parId.data() };
         }
         if (!data) { setStatut('introuvable'); return; }
         setArtiste(data);
@@ -6605,6 +6605,7 @@ function ArtisteBioPage() {
             <p style={{ color:'#5a7090', fontSize:13, margin:0 }}>
               {[artiste.bioFormulaire?.nationalite, artiste.bioFormulaire?.residence].filter(Boolean).join(' · ')}
             </p>
+            <BoutonContacterArtiste fiche={artiste} nom={artiste.bioFormulaire?.nom || artiste.artistName || artiste.name} style={{ marginTop:14, padding:'9px 16px', fontSize:13 }} />
           </div>
           {(artiste.bioPhotoUrl || artiste.coverUrl) ? (
             <img src={optimImg(artiste.bioPhotoUrl || artiste.coverUrl,700)} alt={artiste.artistName || artiste.nom}
