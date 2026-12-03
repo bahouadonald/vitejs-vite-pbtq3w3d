@@ -78,6 +78,82 @@ function ContactArtisteAdmin({ a, setMsg }: { a: any, setMsg: (m: string) => voi
 }
 
 // ─────────────────────────────────────────────
+// DEMANDES DE SUPPRESSION DE COMPTE (appli + page doniel.art/suppression-compte)
+// La politique promet un effacement sous 30 jours.
+// ─────────────────────────────────────────────
+function SuppressionsTab({ peutSupprimer }: { peutSupprimer: boolean }) {
+  const [demandes, setDemandes] = useState<any[]>([]);
+  const [encours, setEncours] = useState('');
+  const [msg, setMsg] = useState('');
+  useEffect(() => onSnapshot(collection(db, 'demandes_suppression'), sn => {
+    const l = sn.docs.map(d => ({ id: d.id, ...(d.data() as any) }));
+    l.sort((a, b) => (a.statut === 'en_attente' ? 0 : 1) - (b.statut === 'en_attente' ? 0 : 1) || String(b.dateDemande || '').localeCompare(String(a.dateDemande || '')));
+    setDemandes(l);
+  }, () => setMsg('Lecture impossible (droits).')), []);
+
+  const supprimer = async (d: any) => {
+    if (!window.confirm(`Supprimer définitivement le compte ${d.email || ''} et ses données (Zikothèque, playlists, solde, notifications) ?\nCette action est irréversible.`)) return;
+    setEncours(d.id); setMsg('');
+    try {
+      const u = auth.currentUser; if (!u) throw new Error('Reconnecte-toi.');
+      const r = await fetch('/api/admin-set-password', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'supprimer-compte', demandeId: d.id, idToken: await u.getIdToken() }),
+      });
+      const j = await r.json();
+      if (!j.ok) throw new Error(j.error || 'Échec');
+      const n = Object.values(j.donneesEffacees || {}).reduce((a: number, b: any) => a + Number(b || 0), 0);
+      setMsg(`${d.email} : ${j.compteSupprime ? 'compte supprimé' : 'aucun compte trouvé'}, ${n} élément(s) effacé(s).`);
+    } catch (e: any) { setMsg('Erreur : ' + (e.message || 'réessaie')); }
+    setEncours('');
+  };
+  const rejeter = async (d: any) => {
+    if (!window.confirm('Classer cette demande sans suppression (ex. demande envoyée par erreur) ?')) return;
+    await updateDoc(doc(db, 'demandes_suppression', d.id), { statut: 'classee', traiteeLe: new Date().toISOString() }).catch(() => setMsg('Échec.'));
+  };
+  const jours = (iso: string) => iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 86400000) : 0;
+
+  return (
+    <div>
+      <p style={{ color: '#5a7090', fontSize: 13, margin: '0 0 12px' }}>
+        Demandes envoyées depuis l'appli ou depuis doniel.art/suppression-compte. À traiter sous 30 jours.
+        Les traces de paiement (transactions, ventes) sont conservées pour la comptabilité.
+      </p>
+      {msg && <p style={{ background: '#eef5ff', borderRadius: 8, padding: '8px 12px', fontSize: 13, color: '#1a2a44' }}>{msg}</p>}
+      {demandes.length === 0 && <p style={{ color: '#8098b8', fontSize: 13 }}>Aucune demande.</p>}
+      {demandes.map(d => {
+        const attente = d.statut === 'en_attente';
+        const age = jours(d.dateDemande);
+        return (
+          <div key={d.id} style={{ ...S.card, borderLeft: '4px solid ' + (attente ? (age >= 25 ? '#e0213f' : '#f0b84a') : '#7fd9a4') }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <strong style={{ color: '#1a2a44' }}>{d.email || '(sans e-mail)'}</strong>
+              <span style={{ fontSize: 12, fontWeight: 800, color: attente ? (age >= 25 ? '#e0213f' : '#b07a00') : '#1aa855' }}>
+                {attente ? `En attente · ${age} j` : d.statut === 'classee' ? 'Classée' : 'Traitée'}
+              </span>
+            </div>
+            <p style={{ margin: '4px 0', fontSize: 12, color: '#5a7090' }}>
+              {d.displayName ? d.displayName + ' · ' : ''}{d.source === 'web_page' ? 'Page web' : 'Profil (appli/site)'} · {d.dateDemande ? new Date(d.dateDemande).toLocaleDateString('fr-FR') : ''}
+              {typeof d.soldeOscart === 'number' && d.soldeOscart > 0 ? ` · Solde : ${d.soldeOscart} Oscart` : ''}
+            </p>
+            <p style={{ margin: '4px 0 8px', fontSize: 13, color: '#1a2a44' }}>Raison : {d.raison || 'Non spécifiée'}</p>
+            {attente && peutSupprimer && (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button disabled={encours === d.id} onClick={() => supprimer(d)} style={{ ...S.btnRed, fontSize: 12, padding: '6px 12px' }}>
+                  {encours === d.id ? 'Suppression...' : 'Supprimer le compte et les données'}
+                </button>
+                <button onClick={() => rejeter(d)} style={{ background: '#f5f8ff', border: '1px solid #dbe6f7', borderRadius: 8, fontSize: 12, padding: '6px 12px', cursor: 'pointer' }}>Classer</button>
+              </div>
+            )}
+            {!attente && d.traiteeLe && <p style={{ margin: 0, fontSize: 11, color: '#8098b8' }}>Le {new Date(d.traiteeLe).toLocaleDateString('fr-FR')}{d.traiteePar ? ' par ' + d.traiteePar : ''}</p>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────
 // SIGNATURES ARTISTE TAB — voir donateurs + offrir signature
 // ─────────────────────────────────────────────
 export function SignaturesArtisteTab({ artistEmail }: { artistEmail: string }) {
@@ -2476,7 +2552,17 @@ export function AdminPage() {
   const [payments, setPayments] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState('');
-  const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get('tab') === 'studiovocal' ? 'studiovocal' : 'qrcodes');
+  const [tab, setTab] = useState(() => {
+    const t = new URLSearchParams(window.location.search).get('tab');
+    return t === 'studiovocal' || t === 'suppressions' ? t : 'qrcodes';
+  });
+  // Demandes de suppression de compte en attente (Google Play : à traiter sous 30 jours)
+  const [suppressionsEnAttente, setSuppressionsEnAttente] = useState(0);
+  useEffect(() => {
+    if (!user) return;
+    return onSnapshot(query(collection(db, 'demandes_suppression'), where('statut', '==', 'en_attente')),
+      sn => setSuppressionsEnAttente(sn.size), () => {});
+  }, [user]);
   // Studio vocal : nombre de projets à traiter (pastille sur l'onglet)
   const [studioATraiter, setStudioATraiter] = useState(0);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -3269,6 +3355,7 @@ export function AdminPage() {
         <button style={{...tabStyle(tab === 'audience'), flexShrink:0, whiteSpace:'nowrap'}} onClick={() => setTab('audience')}>
           Audience {audienceStats.melomanes > 0 ? `(${audienceStats.melomanes.toLocaleString()})` : ''}
         </button>
+        <button style={{...tabStyle(tab === 'suppressions'), flexShrink:0, whiteSpace:'nowrap'}} onClick={() => setTab('suppressions')}>Suppressions{suppressionsEnAttente > 0 ? ' (' + suppressionsEnAttente + ')' : ''}</button>
         <button style={{...tabStyle(tab === 'studiovocal'), flexShrink:0, whiteSpace:'nowrap'}} onClick={() => setTab('studiovocal')}>Studio vocal{studioATraiter > 0 ? ' (' + studioATraiter + ')' : ''}</button>
         <button style={{...tabStyle(tab === 'production'), flexShrink:0, whiteSpace:'nowrap'}} onClick={() => setTab('production')}>Productions</button>
         <button style={{...tabStyle(tab === 'payments'), flexShrink:0, whiteSpace:'nowrap'}} onClick={() => setTab('payments')}>Paiements {pendingPay.length > 0 ? '(' + pendingPay.length + ')' : ''}</button>
@@ -3434,6 +3521,7 @@ export function AdminPage() {
 
         {/* ────────── ONGLET PRODUCTIONS ────────── */}
         {tab === 'studiovocal' && <StudioVocalAdmin />}
+        {tab === 'suppressions' && <SuppressionsTab peutSupprimer={estAdmin(user?.email)} />}
         {tab === 'production' && <ProductionTab />}
 
         {/* ────────── ONGLET AUDIENCE ────────── */}

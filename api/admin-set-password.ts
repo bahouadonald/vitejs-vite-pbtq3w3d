@@ -44,6 +44,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   if (initError) return res.status(500).json({ error: 'CONFIG: ' + initError });
 
+  // Action « supprimer-compte » : traite une demande de suppression (Google Play / RGPD)
+  if ((req.body || {}).action === 'supprimer-compte') return supprimerCompte(req, res);
+
   const { idToken, targetEmail, newPassword } = req.body;
   if (!idToken || !targetEmail || !newPassword) {
     return res.status(400).json({ error: 'Paramètres manquants' });
@@ -78,4 +81,74 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     return res.status(500).json({ error: err.message });
   }
+}
+
+
+// ─────────────────────────────────────────────
+// Suppression d'un compte et de ses données personnelles.
+// Appelé depuis l'admin (onglet « Suppressions ») : { action, idToken, demandeId }.
+// Supprime le compte de connexion et les données liées à la personne.
+// Les traces de paiement (transactions, ventes) sont conservées : obligation comptable.
+// ─────────────────────────────────────────────
+async function supprimerCompte(req: VercelRequest, res: VercelResponse) {
+  const { idToken, demandeId } = req.body || {};
+  if (!idToken || !demandeId) return res.status(400).json({ error: 'Paramètres manquants' });
+  let decoded;
+  try { decoded = await admin.auth().verifyIdToken(idToken); }
+  catch { return res.status(401).json({ error: 'Session invalide' }); }
+  const callerEmail = (decoded.email || '').toLowerCase();
+  if (!ADMINS.includes(callerEmail)) return res.status(403).json({ error: 'Action réservée aux administrateurs' });
+
+  const db = admin.firestore();
+  const refDemande = db.collection('demandes_suppression').doc(String(demandeId));
+  const demande = await refDemande.get();
+  if (!demande.exists) return res.status(404).json({ error: 'Demande introuvable' });
+  const d = demande.data() || {};
+  let uid: string = d.userId || '';
+  let email: string = (d.email || '').toLowerCase();
+
+  // Retrouver le compte (par uid, sinon par email)
+  let compteSupprime = false;
+  try {
+    const u = uid ? await admin.auth().getUser(uid) : await admin.auth().getUserByEmail(email);
+    uid = u.uid; email = (u.email || email).toLowerCase();
+    await admin.auth().deleteUser(u.uid);
+    compteSupprime = true;
+  } catch (e: any) {
+    if (e?.code !== 'auth/user-not-found') return res.status(500).json({ error: e.message });
+  }
+
+  const compte: Record<string, number> = {};
+  const effacer = async (nom: string, champ: string, valeur: string) => {
+    if (!valeur) return;
+    const snap = await db.collection(nom).where(champ, '==', valeur).get();
+    for (let i = 0; i < snap.docs.length; i += 400) {
+      const lot = db.batch();
+      snap.docs.slice(i, i + 400).forEach(x => lot.delete(x.ref));
+      await lot.commit();
+    }
+    compte[nom] = (compte[nom] || 0) + snap.size;
+  };
+  await effacer('zikotheque', 'uid', uid);
+  await effacer('playlists', 'uid', uid);
+  await effacer('coins_solde', 'uid', uid);
+  await effacer('coins_solde', 'email', email);
+  await effacer('fcm_tokens', 'email', email);
+  await effacer('notifications', 'to', email);
+  // Historique d'écoute : documents « {uid}__{contenu} »
+  if (uid) {
+    const h = await db.collection('historique_ecoute')
+      .where(admin.firestore.FieldPath.documentId(), '>=', uid + '__')
+      .where(admin.firestore.FieldPath.documentId(), '<', uid + '__\uf8ff').get();
+    const lot = db.batch(); h.docs.forEach(x => lot.delete(x.ref)); if (h.size) await lot.commit();
+    compte.historique_ecoute = h.size;
+    await db.collection('studio_credits').doc(uid).delete().catch(() => {});
+    await db.collection('studio_priorite').doc(uid).delete().catch(() => {});
+  }
+
+  await refDemande.update({
+    statut: 'traitee', traiteeLe: new Date().toISOString(), traiteePar: callerEmail,
+    compteSupprime, donneesEffacees: compte,
+  });
+  return res.status(200).json({ ok: true, compteSupprime, donneesEffacees: compte });
 }

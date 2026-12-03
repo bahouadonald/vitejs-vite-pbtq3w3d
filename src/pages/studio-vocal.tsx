@@ -1,17 +1,19 @@
 // ─────────────────────────────────────────────
 // STUDIO DONIEL ZIK — un vrai studio, en ligne (site doniel.art et appli).
 //
-// Production complète (12 000 FCFA) :
+// Production complète (18 000 FCFA) :
 //   style → voix témoin → l'équipe livre 2 propositions (démo voix IA + instru
 //   avec chœurs) en écoute seule, signées → l'artiste choisit et paie →
 //   l'instru propre se débloque → prise de voix finale → arrangement final.
-// Sur ton beat / Remastering / Remixage (6 000 FCFA) :
+// Sur ton beat (18 000 FCFA) / Remastering / Remixage (12 000 FCFA) :
 //   envoi → l'équipe prépare le titre → aperçu signé → paiement → téléchargement.
 //
 // Collections Firestore :
 //   studio_projets/{id}    — un projet = un titre (aperçus signés uniquement)
 //   studio_livrables/{id}  — fichiers PROPRES, lisibles seulement après paiement
-//   studio_priorite/{uid}  — Pack Priorité (écrit par le serveur)
+//   studio_priorite/{uid}  — ancien Pack Priorité (écrit par le serveur)
+// Option Express 48 h : payée par projet à l'envoi (projet.prioritaire = true).
+// Les prix ne s'affichent qu'au moment de payer (et dans « Tarifs »).
 //   studio_config/signature — signature sonore choisie par l'admin
 // ─────────────────────────────────────────────
 import { Fragment, useState, useEffect, useRef } from 'react';
@@ -32,10 +34,10 @@ import { NavBas, BoutonProfil } from '../components/shared';
 
 // ── Services (le montant réellement facturé est recalculé côté serveur) ──
 export const SERVICES_STUDIO = {
-  production: { label: 'Production complète', fcfa: 12000, desc: 'Tu chantes, on crée ton instru et tes chœurs, tu poses ta voix finale' },
-  beat:       { label: 'Sur ton beat',        fcfa: 6000,  desc: 'Tu chantes sur ton instru, on fait l\'arrangement final' },
-  remaster:   { label: 'Remastering',         fcfa: 6000,  desc: 'Son plus fort et plus propre, prêt pour les plateformes' },
-  remix:      { label: 'Remixage',            fcfa: 6000,  desc: 'Nouvel arrangement autour de ta chanson' },
+  production: { label: 'Production complète', fcfa: 18000, desc: 'Tu chantes, on crée ton instru et tes chœurs, tu poses ta voix finale' },
+  beat:       { label: 'Sur ton beat',        fcfa: 18000, desc: 'Tu chantes sur ton instru, on fait l\'arrangement final' },
+  remaster:   { label: 'Remastering',         fcfa: 12000, desc: 'Son plus fort et plus propre, prêt pour les plateformes' },
+  remix:      { label: 'Remixage',            fcfa: 12000, desc: 'Nouvel arrangement autour de ta chanson' },
 } as const;
 export type ServiceStudio = keyof typeof SERVICES_STUDIO;
 export type ServiceTitre = 'remaster' | 'remix';
@@ -43,17 +45,18 @@ export const SERVICES_TITRE = { remaster: SERVICES_STUDIO.remaster, remix: SERVI
 export const libelleService = (s?: string) => (s && s in SERVICES_STUDIO) ? SERVICES_STUDIO[s as ServiceStudio].label : 'Production';
 
 
-// Pack d'ouverture : priorité (réponse sous 48 h) pendant 3 mois, payé une seule fois
-export const PACK_PRIORITE = { label: 'Pack Priorité', fcfa: 1500, mois: 3 };
+// Option Express : ce projet est traité sous 48 h, payée à l'envoi (une fois par projet).
+// (L'ancien Pack Priorité de 3 mois reste valable pour ceux qui l'ont déjà payé.)
+export const OPTION_EXPRESS = { label: 'Express 48 h', fcfa: 3000 };
 export const DELAI_PRIORITE = '48 h';
-export const DELAI_NORMAL = '7 jours et plus';
+export const DELAI_NORMAL = '7 à 10 jours';
 // « Réponse sous 48 h » / « Réponse en 7 jours et plus »
 export const delai = (prio: boolean) => prio ? `sous ${DELAI_PRIORITE}` : `en ${DELAI_NORMAL}`;
 
 export const STYLES_MUSIQUE = ['Gospel', 'Zouglou', 'Afrobeat', 'Coupé-décalé', 'Rumba', 'Rap', 'R&B', 'Reggae', 'Variété', 'Autre'];
 
 // Version des Conditions du Studio (à changer si le texte change)
-export const VERSION_CONDITIONS = '2026-11-23';
+export const VERSION_CONDITIONS = '2026-12-03';
 
 export const TYPES_PISTE: { id: string, label: string }[] = [
   { id: 'lead',     label: 'Voix lead' },
@@ -321,7 +324,7 @@ export function StudioVocalAdmin() {
         <h2 style={{ fontFamily: 'serif', fontSize: 20, fontWeight: 800, margin: '0 0 6px' }}>Studio</h2>
         <p style={{ color: '#5a7090', fontSize: 13, margin: 0, lineHeight: 1.6 }}>
           Tu déposes toujours des fichiers PROPRES : la signature sonore est ajoutée automatiquement sur ce que l'artiste écoute avant de payer.
-          ⚡ FAST : sous 48 h. FREE : 7 jours et plus.
+          ⚡ EXPRESS : sous 48 h. STANDARD : 7 à 10 jours.
         </p>
       </div>
       <SignatureSonoreAdmin />
@@ -646,6 +649,9 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
   const [titreExistant, setTitreExistant] = useState<{ file: File, url: string, pics: number[] } | null>(null);
   const [prioriteJusqu, setPrioriteJusqu] = useState(0);
   const prioritaire = prioriteJusqu > Date.now();
+  // Option Express choisie pour ce projet (inutile si l'ancien Pack Priorité est actif)
+  const [expressChoisi, setExpressChoisi] = useState(false);
+  const express = prioritaire || expressChoisi;
 
   const recRef = useRef<MediaRecorder | null>(null);
   const fluxRef = useRef<MediaStream | null>(null);
@@ -1013,7 +1019,7 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
       {/* Service et prix (Production complète ou Sur ton beat selon qu'un beat est importé) */}
       {infoService && mode === 'chanter' && (
         <p style={{ margin: '0 0 12px', color: C.textSoft, fontSize: 12, lineHeight: 1.5 }}>
-          <b style={{ color: '#fff' }}>{infoService.label}</b> · <span style={{ color: C.gold, fontWeight: 900 }}>{fcfa(infoService.fcfa)}</span>
+          <b style={{ color: '#fff' }}>{infoService.label}</b>
           <br />{beat ? 'Tu chantes sur ton beat, on fait l\'arrangement final.' : 'Chante ta voix témoin : on crée ton instru et tes chœurs, puis tu poses ta voix finale.'}
         </p>
       )}
@@ -1195,7 +1201,6 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
                   <span style={{ display: 'block', color: '#fff', fontWeight: 900, fontSize: 15 }}>{SERVICES_TITRE[k].label}</span>
                   <span style={{ display: 'block', color: C.textSoft, fontSize: 12, marginTop: 2 }}>{SERVICES_TITRE[k].desc}</span>
                 </span>
-                <span style={{ color: C.gold, fontWeight: 900, fontSize: 14, flexShrink: 0 }}>{fcfa(SERVICES_TITRE[k].fcfa)}</span>
               </button>
             );
           })}
@@ -1222,16 +1227,17 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
         </div>
       )}
 
-      {/* Délai : FREE (gratuit, 7 jours et plus) ou FAST (Pack Priorité, 48 h) */}
+      {/* Délai : Standard (inclus) ou Express 48 h (option payée à l'envoi) */}
+      {!projetFinal && (
       <div style={{ display: 'flex', gap: 10, marginBottom: 14 }}>
         {[
-          { cle: 'free', actif: !prioritaire, titre: 'FREE', ligne1: 'Gratuit', ligne2: DELAI_NORMAL, couleur: '#5BB0FF' },
-          { cle: 'fast', actif: prioritaire, titre: '⚡ FAST', ligne1: prioritaire ? 'Actif' : `${fcfa(PACK_PRIORITE.fcfa)} · ${PACK_PRIORITE.mois} mois`, ligne2: DELAI_PRIORITE, couleur: C.gold },
+          { cle: 'standard', actif: !express, titre: 'STANDARD', ligne1: 'Inclus', ligne2: DELAI_NORMAL, couleur: '#5BB0FF' },
+          { cle: 'express', actif: express, titre: '⚡ EXPRESS', ligne1: prioritaire ? 'Actif (ton pack)' : 'En option', ligne2: DELAI_PRIORITE, couleur: C.gold },
         ].map(o => (
-          <button key={o.cle} onClick={() => { if (o.cle === 'fast' && !prioritaire) setTarifsOuverts(true); }}
-            style={{ flex: 1, padding: '10px 12px', borderRadius: 16, cursor: o.cle === 'fast' && !prioritaire ? 'pointer' : 'default', textAlign: 'left',
+          <button key={o.cle} onClick={() => { if (!prioritaire) setExpressChoisi(o.cle === 'express'); }}
+            style={{ flex: 1, padding: '10px 12px', borderRadius: 16, cursor: prioritaire ? 'default' : 'pointer', textAlign: 'left',
               border: '1.5px solid ' + (o.actif ? o.couleur : C.border),
-              background: o.actif ? (o.cle === 'fast' ? 'linear-gradient(160deg,#6a5413,#2d2306)' : 'linear-gradient(160deg,#1d4a8f,#0d2a5a)') : 'rgba(8,20,45,0.45)',
+              background: o.actif ? (o.cle === 'express' ? 'linear-gradient(160deg,#6a5413,#2d2306)' : 'linear-gradient(160deg,#1d4a8f,#0d2a5a)') : 'rgba(8,20,45,0.45)',
               boxShadow: o.actif ? `0 0 0 2px ${o.couleur}33, 0 8px 18px rgba(0,0,0,0.3)` : 'none', opacity: o.actif ? 1 : 0.8 }}>
             <span style={{ display: 'block', color: o.couleur, fontWeight: 900, fontSize: 14, letterSpacing: 1 }}>{o.titre}</span>
             <span style={{ display: 'block', color: '#fff', fontWeight: 900, fontSize: 18, margin: '2px 0' }}>{o.ligne2}</span>
@@ -1239,6 +1245,7 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
           </button>
         ))}
       </div>
+      )}
 
       {erreur && <p style={{ color: C.alert, fontSize: 13, margin: '0 0 12px', textAlign: 'center' }}>{erreur}</p>}
 
@@ -1254,18 +1261,19 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
         </button>
       )}
 
-      {tarifsOuverts && <FeuilleTarifs user={user} prioriteJusqu={prioriteJusqu} onFermer={() => setTarifsOuverts(false)} />}
+      {tarifsOuverts && <FeuilleTarifs prioriteJusqu={prioriteJusqu} onFermer={() => setTarifsOuverts(false)} />}
       {envoiOuvert && (
         <FeuilleEnvoi user={user} artistName={artistName} beat={mode === 'chanter' ? beat : null} prises={mode === 'chanter' ? prises : []}
           service={serviceActuel} fichier={mode === 'existant' ? titreExistant?.file || null : null}
-          style={styleRequis ? styleFinal : ''} prioritaire={prioritaire}
+          style={styleRequis ? styleFinal : ''} prioritaire={prioritaire} express={expressChoisi && !prioritaire}
           onFermer={() => setEnvoiOuvert(false)}
           onFini={() => {
             prises.forEach(p => URL.revokeObjectURL(p.url));
             if (mode === 'existant' && titreExistant) { URL.revokeObjectURL(titreExistant.url); setTitreExistant(null); }
             else setPrises([]);
             setEnvoiOuvert(false);
-            setInfo(`Projet envoyé. Réponse du studio ${delai(prioritaire)}, tu seras notifié.`);
+            setInfo(`Projet envoyé. Réponse du studio ${delai(express)}, tu seras notifié.`);
+            setExpressChoisi(false);
             setVue('projets');
           }} />
       )}
@@ -1293,56 +1301,18 @@ function Feuille({ titre, onFermer, children }: { titre: string, onFermer: () =>
   );
 }
 
-function FeuilleTarifs({ user, prioriteJusqu, onFermer }: { user: any, prioriteJusqu: number, onFermer: () => void }) {
-  const [achat, setAchat] = useState(false);
-  const [erreur, setErreur] = useState('');
+function FeuilleTarifs({ prioriteJusqu, onFermer }: { prioriteJusqu: number, onFermer: () => void }) {
   const actif = prioriteJusqu > Date.now();
-  const acheter = async () => {
-    setErreur(''); setAchat(true);
-    try {
-      const u = auth.currentUser; if (!u) throw new Error('Connecte-toi d\'abord (icône Profil en haut).');
-      const r = await fetch('/api/studio-paiement', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ formule: 'priorite', idToken: await u.getIdToken() }),
-      });
-      const d = await r.json();
-      if (d.ok && d.url) { window.location.href = d.url; return; }
-      throw new Error(d.error || 'Erreur, réessaie.');
-    } catch (e: any) { setErreur(e.message || 'Erreur, réessaie.'); }
-    setAchat(false);
-  };
   const ligne = (label: string, prix: number) => (
     <div key={label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', marginBottom: 8, borderRadius: 14,
       background: 'rgba(8,20,45,0.5)', border: '1px solid ' + C.border, boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.06)' }}>
       <span style={{ fontWeight: 800, fontSize: 14 }}>{label}</span>
-      <span style={{ color: C.gold, fontWeight: 900, fontSize: 14 }}>{fcfa(prix)}</span>
+      <span style={{ color: C.gold, fontWeight: 900, fontSize: 14 }}>{prix ? fcfa(prix) : 'Inclus'}</span>
     </div>
   );
   const titreSection = (t: string) => <p style={{ margin: '16px 0 8px', color: C.textSoft, fontSize: 11, fontWeight: 900, letterSpacing: 1.5 }}>{t}</p>;
   return (
     <Feuille titre="Tarifs" onFermer={onFermer}>
-      {/* Pack Priorité */}
-      <div style={{ padding: 16, borderRadius: 18, background: 'linear-gradient(150deg,#6a5413,#2d2306)', border: '1px solid rgba(245,200,76,0.5)',
-        boxShadow: '0 10px 24px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.2)' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontWeight: 900, fontSize: 16, color: '#ffe7a3' }}>⚡ {PACK_PRIORITE.label}</span>
-          <span style={{ fontWeight: 900, fontSize: 16, color: C.gold }}>{fcfa(PACK_PRIORITE.fcfa)}</span>
-        </div>
-        <p style={{ margin: '6px 0 12px', color: '#f3e2b0', fontSize: 12, lineHeight: 1.5 }}>
-          Réponse du studio sous {DELAI_PRIORITE} au lieu de {DELAI_NORMAL}, à chaque étape et pour tous tes projets, pendant {PACK_PRIORITE.mois} mois. Payé une seule fois.
-        </p>
-        {actif ? (
-          <p style={{ margin: 0, color: C.gold, fontWeight: 900, fontSize: 13 }}>Actif jusqu'au {new Date(prioriteJusqu).toLocaleDateString('fr-FR')}</p>
-        ) : (
-          <button disabled={achat} onClick={acheter}
-            style={{ width: '100%', padding: '12px 16px', borderRadius: 14, border: 'none', cursor: 'pointer', fontWeight: 900, fontSize: 14, color: '#3a2a00',
-              background: 'linear-gradient(180deg,#ffd76a,#e0a915)', boxShadow: '0 5px 0 #9a7200, inset 0 1px 0 rgba(255,255,255,0.5)' }}>
-            {achat ? 'Redirection...' : user ? 'Activer la priorité' : 'Activer (connexion requise)'}
-          </button>
-        )}
-        {erreur && <p style={{ margin: '8px 0 0', color: '#ffb3bf', fontSize: 12 }}>{erreur}</p>}
-      </div>
-
       {titreSection('CHANTER')}
       {ligne(SERVICES_STUDIO.production.label, SERVICES_STUDIO.production.fcfa)}
       <p style={{ margin: '-2px 2px 10px', color: C.textSoft, fontSize: 11, lineHeight: 1.5 }}>Voix témoin → 2 propositions (démo voix IA + instru avec chœurs) → tu paies → tu poses ta voix finale.</p>
@@ -1352,6 +1322,12 @@ function FeuilleTarifs({ user, prioriteJusqu, onFermer }: { user: any, prioriteJ
       {ligne(SERVICES_STUDIO.remaster.label, SERVICES_STUDIO.remaster.fcfa)}
       {ligne(SERVICES_STUDIO.remix.label, SERVICES_STUDIO.remix.fcfa)}
 
+      {titreSection('DÉLAI')}
+      {ligne(`Standard · ${DELAI_NORMAL}`, 0)}
+      {ligne(`⚡ ${OPTION_EXPRESS.label}`, OPTION_EXPRESS.fcfa)}
+      <p style={{ margin: '-2px 2px 10px', color: C.textSoft, fontSize: 11, lineHeight: 1.5 }}>
+        L'Express se choisit au moment d'envoyer ton projet, pour ce projet uniquement.{actif ? ` Ton Pack Priorité est actif jusqu'au ${new Date(prioriteJusqu).toLocaleDateString('fr-FR')}.` : ''}
+      </p>
       <p style={{ color: C.textSoft, fontSize: 12, lineHeight: 1.6, margin: '12px 0 0' }}>
         Tu écoutes avant de payer (avec la signature Doniel Zik). Après paiement, tu reçois les fichiers propres. Le titre final t'appartient.
       </p>
@@ -1359,9 +1335,9 @@ function FeuilleTarifs({ user, prioriteJusqu, onFermer }: { user: any, prioriteJ
   );
 }
 
-function FeuilleEnvoi({ user, artistName, beat, prises, service, fichier, style, prioritaire, onFermer, onFini }: {
+function FeuilleEnvoi({ user, artistName, beat, prises, service, fichier, style, prioritaire, express, onFermer, onFini }: {
   user: any, artistName: string, beat: { file: File } | null, prises: Prise[],
-  service: ServiceStudio, fichier: File | null, style: string, prioritaire: boolean,
+  service: ServiceStudio, fichier: File | null, style: string, prioritaire: boolean, express: boolean,
   onFermer: () => void, onFini: () => void,
 }) {
   const [titre, setTitre] = useState(fichier ? fichier.name.replace(/\.[^.]+$/, '').slice(0, 80) : '');
@@ -1421,7 +1397,7 @@ function FeuilleEnvoi({ user, artistName, beat, prises, service, fichier, style,
       }
       setEnvoi('Enregistrement du projet...');
       const maintenant = new Date().toISOString();
-      await addDoc(collection(db, 'studio_projets'), {
+      const refProjet = await addDoc(collection(db, 'studio_projets'), {
         uid: u.uid, email: (u.email || '').toLowerCase(), nomArtiste,
         titre: titre.trim(), style: style.trim(), notes: notes.trim(), service,
         beatUrl, pistes, ...(fichierUrl ? { fichierUrl } : {}),
@@ -1436,6 +1412,18 @@ function FeuilleEnvoi({ user, artistName, beat, prises, service, fichier, style,
       const texte = `Studio${prioritaire ? ' ⚡ PRIORITÉ 48 h' : ''} — ${nomArtiste || 'Un utilisateur'} a envoyé « ${titre.trim()} » (${detail}${style ? ', ' + style : ''}).`;
       envoyerNotification({ to: ADMIN_EMAIL, type: 'studio_admin', text: texte, lien: '/admin?tab=studiovocal' });
       envoyerEmailNotif(ADMIN_EMAIL, 'Studio : nouveau projet', texte + '\n\nOuvre l\'admin Doniel Zik → onglet Studio vocal.');
+      // Option Express : paiement juste après l'envoi (le projet est déjà enregistré)
+      if (express) {
+        setEnvoi('Paiement de l\'option Express...');
+        try {
+          const r = await fetch('/api/studio-paiement', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ formule: 'express', projetId: refProjet.id, idToken: await u.getIdToken() }),
+          });
+          const d = await r.json();
+          if (d.ok && d.url) { window.location.href = d.url; return; }
+        } catch { /* le projet reste en Standard */ }
+      }
       setEnvoi('');
       onFini();
     } catch (e: any) {
@@ -1454,7 +1442,7 @@ function FeuilleEnvoi({ user, artistName, beat, prises, service, fichier, style,
       <p style={{ margin: '0 0 14px', color: C.textSoft, fontSize: 12 }}>
         {service === 'production' || service === 'beat'
           ? `${prises.length} prise${prises.length > 1 ? 's' : ''}${beat ? ' + beat' : ' · a cappella'}`
-          : libelleService(service)}{style ? ' · ' + style : ''}{prioritaire ? ' · ⚡ 48 h' : ''}
+          : libelleService(service)}{style ? ' · ' + style : ''}{prioritaire || express ? ' · ⚡ 48 h' : ''}
       </p>
       <input style={champ} value={titre} onChange={e => setTitre(e.target.value)} placeholder="Titre du morceau *" maxLength={80} />
       <textarea style={{ ...champ, minHeight: 64, resize: 'vertical', fontFamily: 'inherit' }} value={notes} onChange={e => setNotes(e.target.value)}
@@ -1479,12 +1467,20 @@ function FeuilleEnvoi({ user, artistName, beat, prises, service, fichier, style,
         <span>J'accepte les <a href="/conditions-studio" target="_blank" rel="noopener noreferrer" style={{ color: '#5BB0FF', fontWeight: 800 }}>conditions du Studio</a></span>
       </label>
 
+      {express && (
+        <div style={{ marginTop: 14, padding: '12px 14px', borderRadius: 14, background: 'linear-gradient(150deg,#6a5413,#2d2306)', border: '1px solid rgba(245,200,76,0.5)' }}>
+          <p style={{ margin: 0, display: 'flex', justifyContent: 'space-between', fontWeight: 900, fontSize: 14, color: '#ffe7a3' }}>
+            <span>⚡ {OPTION_EXPRESS.label}</span><span style={{ color: C.gold }}>{fcfa(OPTION_EXPRESS.fcfa)}</span>
+          </p>
+          <p style={{ margin: '4px 0 0', color: '#f3e2b0', fontSize: 11, lineHeight: 1.5 }}>Réglée maintenant, juste après l'envoi. Le studio te répond sous {DELAI_PRIORITE} pour ce projet.</p>
+        </div>
+      )}
       {erreur && <p style={{ color: C.alert, fontSize: 13, margin: '12px 0 0' }}>{erreur}</p>}
       <button style={{ ...bouton3D('#00D49A', '#009a70'), width: '100%', marginTop: 16, fontSize: 15, opacity: envoi || !accepte ? 0.6 : 1 }} disabled={!!envoi} onClick={envoyer}>
-        {envoi || 'Envoyer'}
+        {envoi || (express ? 'Envoyer et payer l\'Express' : 'Envoyer')}
       </button>
       <p style={{ margin: '10px 0 0', color: C.textSoft, fontSize: 11, textAlign: 'center' }}>
-        Réponse {delai(prioritaire)}. Tu écoutes avant de payer.
+        Réponse {delai(prioritaire || express)}. Tu écoutes avant de payer ton titre.
       </p>
     </Feuille>
   );
@@ -1536,12 +1532,12 @@ export function ConditionsStudioPage() {
       'Avant paiement, tout ce que tu écoutes porte la signature sonore Doniel Zik. Après paiement, tu reçois les fichiers sans signature.',
     ]],
     ['6. Délais', [
-      'FAST (Pack Priorité) : réponse du studio sous 48 h à chaque étape. FREE (sans le pack) : 7 jours et plus.',
+      'Standard (inclus) : réponse du studio en 7 à 10 jours. Option Express (payée à l\'envoi du projet) : réponse sous 48 h à chaque étape de ce projet.',
       'Ces délais sont indicatifs et peuvent être dépassés en cas de force majeure (panne, coupure, événement imprévu).',
-      'Le Pack Priorité est payé une seule fois et dure 3 mois à partir du paiement. Il n\'est pas remboursable.',
+      'L\'option Express vaut pour un seul projet. Elle n\'est pas remboursable une fois le travail commencé.',
     ]],
     ['7. Paiement', [
-      'Les prix sont ceux affichés dans le Studio au moment du paiement. Le paiement se fait en ligne, à l\'unité, après écoute.',
+      'Les prix sont ceux affichés au moment du paiement (et dans « Tarifs »). Le paiement se fait en ligne, à l\'unité, après écoute.',
       'Une fois le titre final livré, le paiement n\'est pas remboursable.',
     ]],
     ['8. Contenus refusés', [

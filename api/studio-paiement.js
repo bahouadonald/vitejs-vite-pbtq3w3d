@@ -13,7 +13,8 @@ import { utiliserCredit } from './_studio-credit.js';
 // le nombre de fonctions à 12) :
 //   { action: 'credit', projetId, idToken }           → valider avec un titre du pack
 //   { projetId, formule, idToken }                    → créer un paiement GeniusPay
-//   { formule: 'priorite', idToken }                  → acheter le Pack Priorité (3 mois)
+//   { formule: 'priorite', idToken }                  → ancien Pack Priorité (plus proposé)
+//   { formule: 'express', projetId, idToken }         → Option Express 48 h pour un projet
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Méthode non autorisée' });
   if ((req.body || {}).action === 'credit') return utiliserCredit(req, res);
@@ -27,7 +28,16 @@ export default async function handler(req, res) {
     catch { return res.status(401).json({ error: 'Session expirée, reconnecte-toi.' }); }
 
     let projet = { titre: '', nomArtiste: '', email: '' };
-    if (formule !== 'priorite') {
+    if (formule === 'express') {
+      if (!projetId) return res.status(400).json({ error: 'Paramètres invalides' });
+      const db = adminApp().firestore();
+      const snap = await db.collection('studio_projets').doc(projetId).get();
+      if (!snap.exists) return res.status(404).json({ error: 'Projet introuvable' });
+      projet = snap.data();
+      if (projet.uid !== utilisateur.uid) return res.status(403).json({ error: 'Ce projet ne t\'appartient pas' });
+      if (projet.prioritaire) return res.status(400).json({ error: 'Ce projet est déjà en Express' });
+      if (['livre', 'annule'].includes(projet.statut)) return res.status(400).json({ error: 'Ce projet est terminé' });
+    } else if (formule !== 'priorite') {
       if (!projetId) return res.status(400).json({ error: 'Paramètres invalides' });
       const db = adminApp().firestore();
       const snap = await db.collection('studio_projets').doc(projetId).get();

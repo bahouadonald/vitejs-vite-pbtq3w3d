@@ -390,6 +390,26 @@ async function traiterStudio(meta, reference, res) {
     }
     if (!meta.projetId) return res.status(200).json({ ok: true, ignore: 'projet manquant' });
 
+    // Option Express : ce projet passe en priorité (48 h)
+    if (meta.formule === 'express') {
+      const refTraiteE = db.collection('paiements_traites').doc(reference);
+      const refProjetE = db.collection('studio_projets').doc(meta.projetId);
+      const r = await db.runTransaction(async (t) => {
+        const [deja, p] = await Promise.all([t.get(refTraiteE), t.get(refProjetE)]);
+        if (deja.exists) return { ignore: 'déjà traité' };
+        const maintenant = new Date().toISOString();
+        t.set(refTraiteE, { reference, type: 'studio_express', uid: meta.uid, projetId: meta.projetId, montant: f.fcfa, traiteLe: maintenant });
+        if (!p.exists) return { ignore: 'projet introuvable' };
+        t.update(refProjetE, { prioritaire: true, expressPayeLe: maintenant, expressReference: reference, majLe: maintenant });
+        return { titre: p.data().titre || '', email: p.data().email || '' };
+      });
+      if (r.titre !== undefined) {
+        await notifier(db, ADMIN_EMAIL, `Studio ⚡ EXPRESS 48 h payé pour « ${r.titre} » (${f.fcfa} FCFA). À traiter en priorité.`, '/admin?tab=studiovocal');
+        await notifier(db, r.email, `Option Express activée pour « ${r.titre} » : le studio te répond sous 48 h.`, '/studio-vocal?vue=projets');
+      }
+      return res.status(200).json({ ok: true, ...r });
+    }
+
     const refTraite = db.collection('paiements_traites').doc(reference);
     const refProjet = db.collection('studio_projets').doc(meta.projetId);
 

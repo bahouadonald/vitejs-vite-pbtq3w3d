@@ -22,15 +22,18 @@ export function adminApp() {
 // Tarifs officiels (le client ne choisit jamais le montant)
 export const FORMULES = {
   // Studio complet : voix témoin → instru créée par l'équipe → prise finale
-  production: { label: 'Production complète',  titres: 1, fcfa: 12000 },
+  production: { label: 'Production complète',  titres: 1, fcfa: 18000 },
   // L'artiste chante sur son propre beat
-  beat:       { label: 'Arrangement sur ton beat', titres: 1, fcfa: 6000 },
-  remaster:   { label: 'Remastering',          titres: 1, fcfa: 6000 },
-  remix:      { label: 'Remixage',             titres: 1, fcfa: 6000 },
+  beat:       { label: 'Arrangement sur ton beat', titres: 1, fcfa: 18000 },
+  remaster:   { label: 'Remastering',          titres: 1, fcfa: 12000 },
+  remix:      { label: 'Remixage',             titres: 1, fcfa: 12000 },
   // Anciens projets (avant le nouveau parcours)
   titre:      { label: '1 titre',              titres: 1, fcfa: 12000 },
   // Pack d'ouverture : priorité (48 h) pendant 3 mois, payé une fois
+  // Ancien Pack Priorité (3 mois) : n'est plus vendu, gardé pour les packs déjà payés
   priorite:   { label: 'Pack Priorité (3 mois)', titres: 0, fcfa: 1500, jours: 90 },
+  // Option Express : ce projet est traité sous 48 h (payée à l'envoi du projet)
+  express:    { label: 'Option Express 48 h', titres: 0, fcfa: 3000 },
 };
 // Services du nouveau parcours (le prix vient toujours du service du projet)
 export const SERVICES = ['production', 'beat', 'remaster', 'remix'];
