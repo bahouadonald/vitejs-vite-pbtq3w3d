@@ -350,10 +350,10 @@ export function RechargeDeviseSelector({ fcfa }: { fcfa: number }) {
 // SIGNATURES ARTISTE — ce que l'artiste peut offrir
 // ─────────────────────────────────────────────
 export const SIGNATURES = [
-  { id:"dedicace", label:"Dédicace vidéo", desc:"Une vidéo personnalisée rien que pour vous", color:"#f04a6a", image:"/signatures/dedicace.png", detail:"L'artiste enregistre une vidéo personnalisée où il cite votre nom, vous remercie pour votre soutien et vous adresse un message rien que pour vous." },
-  { id:"vip", label:"Accès VIP", desc:"Entrée gratuite, coulisses et rencontre avec l'artiste", color:"#ffd700", image:"/signatures/vip.png", detail:"Vous bénéficiez d'une entrée gratuite à un concert ou une prestation de l'artiste, avec un accès aux coulisses et une rencontre en personne avec lui." },
-  { id:"clip", label:"Dans son clip", desc:"Vous intégrez le clip de l'artiste", color:"#00c853", image:"/signatures/clip.png", detail:"Vous intégrez le clip de l'artiste : votre présence, votre danse ou votre challenge sont intégrés dans son prochain clip ou vidéo." },
-  { id:"spot", label:"Signature Spot", desc:"Votre nom chanté dans une prochaine musique", color:"#F5C84C", image:"/signatures/spot.png", detail:"Votre nom est cité et chanté dans une prochaine musique de l'artiste. Vous entrez dans son œuvre, réservée à ceux qui offrent le plus de kiffements." },
+  { id:"dedicace", label:"Dédicace vidéo", desc:"Une vidéo personnalisée rien que pour vous", color:"#f04a6a", image:"/signatures/dedicace.webp", detail:"L'artiste enregistre une vidéo personnalisée où il cite votre nom, vous remercie pour votre soutien et vous adresse un message rien que pour vous." },
+  { id:"vip", label:"Accès VIP", desc:"Entrée gratuite, coulisses et rencontre avec l'artiste", color:"#ffd700", image:"/signatures/vip.webp", detail:"Vous bénéficiez d'une entrée gratuite à un concert ou une prestation de l'artiste, avec un accès aux coulisses et une rencontre en personne avec lui." },
+  { id:"clip", label:"Dans son clip", desc:"Vous intégrez le clip de l'artiste", color:"#00c853", image:"/signatures/clip.webp", detail:"Vous intégrez le clip de l'artiste : votre présence, votre danse ou votre challenge sont intégrés dans son prochain clip ou vidéo." },
+  { id:"spot", label:"Signature Spot", desc:"Votre nom chanté dans une prochaine musique", color:"#F5C84C", image:"/signatures/spot.webp", detail:"Votre nom est cité et chanté dans une prochaine musique de l'artiste. Vous entrez dans son œuvre, réservée à ceux qui offrent le plus de kiffements." },
 ];
 
 export function SignatureShowcase({ onClose }: { onClose: () => void }) {

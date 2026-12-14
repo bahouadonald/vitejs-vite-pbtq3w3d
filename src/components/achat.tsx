@@ -11,7 +11,7 @@ import {
 } from 'firebase/firestore';
 import { C, logTx, lancerPaiementGeniusPay } from '../lib/utils';
 import { RechargeDeviseSelector } from './shared';
-import { PubOverlay } from '../pages/admin';
+import { PubOverlay } from '../pages/admin-partage';
 
 // Incrémente le compteur de téléchargements d'un QR code de DUPLICATION physique
 // (qrcodes.downloads/usedScans) — uniquement pour les téléchargements qui viennent

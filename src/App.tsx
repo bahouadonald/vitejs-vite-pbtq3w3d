@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, useParams, useNavigate, Link, useLocation } from 'react-router-dom';
 import { db, auth, getMessagingSiSupporte } from './firebase';
 import { getToken } from 'firebase/messaging';
@@ -34,26 +34,26 @@ import {
   useDeviseLocale, useNotifsNonLues, Lien, VignetteFiltreEnDirect, Logo, BadgeNotif, NomArtisteProfil,
   NavBas, BoutonProfil, BoutonContacterArtiste,
 } from './components/shared';
-import { StudioVocalPresentation, ConditionsStudioPage } from './pages/studio-vocal';
 import {
   compterTelechargementQrcode, compterTelechargementLienPublic, OscartPayButton, AchatWidget,
 } from './components/achat';
 import {
   FanPage, ScannerQR, IconeScannerBouton, LandingPage, UserAuthPage, ZikothequePage,
 } from './pages/meloman';
-import {
-  SignaturesArtisteTab, SoumissionsTab, DecouvrirAdminTab, SortiesAdminTab, ProductionTab,
-  ResponsablesTab, CommerciauxtTab, ArtistesTab, ArtistFolder, useActivePub, PubOverlay, PubBanner,
-  PubOscartTab, ConcoursConfigTab, NotifsEducativesTab, InscriptionsTab, MotsDePasseTab, AdminPage,
-} from './pages/admin';
-import {
-  ArtistPage, ConcoursKifsArtiste, NotificationsTab, DiscouvrirStat, PublierContenuTab,
-  PRIX_CREA_POCHETTE, CommandePochettes, MotArtisteTab, BioArtisteTab, RetraitModal,
-} from './pages/artist';
+import { DiscouvrirStat } from './pages/artist-partage';
 import {
   KiffementSection, CommentSection, Travailleurs, TutoPointer, ActionBar, LikeButton, AudioPlayer,
   TutoCascade, VideoPlayer, MediaPlayers, ZikoLoginModal,
 } from './components/player';
+
+// Pages lourdes chargées seulement quand on les ouvre (site plus rapide)
+const AdminPage = lazy(() => import('./pages/admin').then(m => ({ default: m.AdminPage })));
+const ArtistPage = lazy(() => import('./pages/artist').then(m => ({ default: m.ArtistPage })));
+const StudioVocalPresentation = lazy(() => import('./pages/studio-vocal').then(m => ({ default: m.StudioVocalPresentation })));
+const ConditionsStudioPage = lazy(() => import('./pages/studio-vocal').then(m => ({ default: m.ConditionsStudioPage })));
+function ChargementPage() {
+  return <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: C.bgDeep, color: C.textSoft, fontSize: 14 }}>Chargement...</div>;
+}
 
 function ScenePourFiltre() {
   return (
@@ -7432,6 +7432,7 @@ export default function App() {
     <BrowserRouter>
       {/* Bandeau « Installer Doniel Zik » retiré (demande de Guy) — le PWA reste actif */}
       {false && <PWAInstallBanner />}
+      <Suspense fallback={<ChargementPage />}>
       <Routes>
         <Route path="/" element={
 user ? <ZikothequePage user={user} /> : <LandingPage />
@@ -7474,6 +7475,7 @@ user ? <ZikothequePage user={user} /> : <LandingPage />
           authLoading ? null : user ? <ZikothequePage user={user} /> : <LandingPage />
         } />
       </Routes>
+      </Suspense>
 
       {/* Bannière d'activation des notifications — visible sur TOUTE l'app tant
           que ce n'est pas activé, pas seulement sur la page Notifications, pour

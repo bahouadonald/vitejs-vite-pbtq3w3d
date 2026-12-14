@@ -26,7 +26,7 @@ import {
   Travailleurs, ActionBar, AudioPlayer, TutoCascade, VideoPlayer, ZikoLoginModal,
 } from '../components/player';
 import { AchatWidget } from '../components/achat';
-import { PubOverlay, AdminPage } from './admin';
+import { PubOverlay } from './admin-partage';
 
 // ── Comptage des téléchargements gratuits d'un support QR ──
 // Règle (Guy) : 1 scan = 1 CONTENANT, qu'il contienne 1 titre ou 10.

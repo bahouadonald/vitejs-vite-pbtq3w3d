@@ -26,7 +26,9 @@ import {
 import {
   ChangerMotDePasse, Logo, OSCART_TO_FCFA, OSCART_TO_EUR, OSCART_TO_USD, PALIERS_CONCOURS_DEFAUT, Lien,
 } from '../components/shared';
-import { SignaturesArtisteTab } from './admin';
+import { SignaturesArtisteTab } from './admin-partage';
+import { DiscouvrirStat } from './artist-partage';
+export { DiscouvrirStat };
 import { StudioVocalArtiste } from './studio-vocal';
 
 // ─────────────────────────────────────────────
@@ -1178,38 +1180,6 @@ export function NotificationsTab({ userEmail }: { userEmail: string }) {
   );
 }
 
-// ─────────────────────────────────────────────
-// DECOUVRIR STAT — stats sous chaque contenu
-// ─────────────────────────────────────────────
-export function DiscouvrirStat({ qrId, buzz, partages }: { qrId: string, buzz: number, partages?: number }) {
-  const [kiffs, setKiffs] = useState(0);
-  const [comments, setComments] = useState(0);
-  const [coins, setCoins] = useState(0);
-
-  useEffect(() => {
-    if (!qrId) return;
-    // getDocs au lieu de onSnapshot pour éviter les requêtes temps réel
-    getDoc(doc(db,'kiffs_compteur', qrId)).then(s => setKiffs(s.exists() ? (s.data().total || 0) : 0));
-    getDocs(query(collection(db,'commentaires'),where('qrId','==',qrId))).then(s => setComments(s.size));
-    getDocs(query(collection(db,'cadeaux'),where('qrId','==',qrId))).then(s => {
-      setCoins(s.docs.reduce((t,d) => t+(d.data().coins||0),0));
-    });
-  }, [qrId]);
-
-  const stat = (label: string, val: number) => (
-    <span style={{ color:'#4a5878', fontSize:11, display:'flex', alignItems:'center', gap:3 }}>
-      <span style={{ fontWeight:700, color:'#8098b8' }}>{val.toLocaleString()}</span> {label}
-    </span>
-  );
-
-  return <>
-    {stat('Kiffs', kiffs)}
-    {stat('Commentaires', comments)}
-    {coins > 0 && stat('Oscart', coins)}
-    {stat('Buzz', buzz)}
-    {stat('Partages', partages || 0)}
-  </>;
-}
 
 // ─────────────────────────────────────────────
 // PAGE DÉCOUVRIR — /decouvrir — style Suno/TikTok
