@@ -8,6 +8,7 @@
 
 import { adminApp, verifierUtilisateur, FORMULES, SERVICES } from './_studio-admin.js';
 import { utiliserCredit } from './_studio-credit.js';
+import { nettoyerStudio } from './_studio-nettoyage.js';
 
 // Une seule fonction serveur pour le Studio vocal (le plan Vercel Hobby limite
 // le nombre de fonctions à 12) :
@@ -16,6 +17,8 @@ import { utiliserCredit } from './_studio-credit.js';
 //   { formule: 'priorite', idToken }                  → ancien Pack Priorité (plus proposé)
 //   { formule: 'express', projetId, idToken }         → Option Express 48 h pour un projet
 export default async function handler(req, res) {
+  // Cron Vercel (chaque nuit) : nettoyage des projets non payés depuis 60 jours
+  if (req.method === 'GET') return nettoyerStudio(req, res);
   if (req.method !== 'POST') return res.status(405).json({ error: 'Méthode non autorisée' });
   if ((req.body || {}).action === 'credit') return utiliserCredit(req, res);
 

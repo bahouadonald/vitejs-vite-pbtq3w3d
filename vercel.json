@@ -1,4 +1,5 @@
 {
+  "crons": [{ "path": "/api/studio-paiement", "schedule": "0 3 * * *" }],
   "rewrites": [
     { "source": "/sitemap.xml", "destination": "/api/sitemap" },
     {

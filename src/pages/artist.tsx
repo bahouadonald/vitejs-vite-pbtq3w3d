@@ -44,7 +44,7 @@ export function ArtistPage() {
   const [dashTab, setDashTab] = useState<'stats'|'studio'|'publier'|'mot'|'bio'|'pochettes'|'signatures'|'notifs'>(() => {
     // Ouvre directement un onglet via ?tab=... (ex : retour de paiement Studio vocal)
     const t = new URLSearchParams(window.location.search).get('tab');
-    return t === 'studio' ? 'studio' : t === 'bio' ? 'bio' : 'stats';
+    return t === 'studio' ? 'studio' : t === 'bio' ? 'bio' : t === 'publier' ? 'publier' : 'stats';
   });
   const [soldeOscartArtiste, setSoldeOscartArtiste] = useState(0);
   const [rechargeModalArtiste, setRechargeModalArtiste] = useState<{fcfa:number,oscart:number}|null>(null);
@@ -1252,8 +1252,28 @@ export function PublierContenuTab({ user, soldeOscart, artistName, onRecharge }:
   const [dureeTotale, setDureeTotale] = useState(0);      // durée totale du fichier uploadé
   const [descSortie, setDescSortie] = useState('');       // description du titre (sortie officielle)
 
+  // Titre venu du Studio (payé et livré) : fichier et titre déjà remplis
+  const [studioProjetId, setStudioProjetId] = useState('');
+
   const prix = PRIX_PUBLICATION[type].oscart;
   const estVideo = type === 'video' || type === 'serie';
+
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('studio');
+    if (!id || !user?.uid) return;
+    (async () => {
+      try {
+        const pr = await getDoc(doc(db, 'studio_projets', id));
+        if (!pr.exists() || pr.data().uid !== user.uid) return;
+        if (pr.data().statut !== 'livre') { setMsg('Ce titre du Studio n\'est pas encore payé : la publication se débloque après paiement.'); return; }
+        const lv = await getDoc(doc(db, 'studio_livrables', id));
+        const url = lv.exists() ? (lv.data().finalUrl || '') : '';
+        if (!url) return;
+        setMode('simple'); setType('single'); setFileUrl(url); setTitre(pr.data().titre || ''); setStudioProjetId(id);
+        setMsg('Ton titre du Studio est prêt. Ajoute ta pochette carrée, puis publie.');
+      } catch { /* l'artiste peut toujours publier à la main */ }
+    })();
+  }, [user?.uid]); // eslint-disable-line react-hooks/exhaustive-deps
   const cats = estVideo ? CATEGORIES_VIDEO : CATEGORIES_AUDIO;
 
   useEffect(() => {
@@ -1312,6 +1332,19 @@ export function PublierContenuTab({ user, soldeOscart, artistName, onRecharge }:
   };
 
   const uploadPochette = async (f: File) => {
+    // La pochette doit être carrée (même largeur et même hauteur)
+    try {
+      const dims = await new Promise<{ w: number, h: number }>((ok, ko) => {
+        const img = new Image(); const u = URL.createObjectURL(f);
+        img.onload = () => { ok({ w: img.naturalWidth, h: img.naturalHeight }); URL.revokeObjectURL(u); };
+        img.onerror = () => { URL.revokeObjectURL(u); ko(new Error('image')); };
+        img.src = u;
+      });
+      if (Math.abs(dims.w - dims.h) > Math.max(dims.w, dims.h) * 0.02) {
+        setMsg(`La pochette doit être carrée (la tienne fait ${dims.w} × ${dims.h}). Exemple : 1080 × 1080.`);
+        return;
+      }
+    } catch { setMsg('Image illisible. Choisis une image JPG ou PNG carrée.'); return; }
     setUploadingPoch(true); setMsg('Upload pochette en cours...');
     try {
       const fd = new FormData();
@@ -1332,6 +1365,7 @@ export function PublierContenuTab({ user, soldeOscart, artistName, onRecharge }:
   const soumettre = async () => {
     if (!titre.trim()) { setMsg('Entrez le titre du contenu'); return; }
     if (!fileUrl) { setMsg('Ajoutez votre fichier'); return; }
+    if (!estVideo && !pochetteUrl) { setMsg('Ajoutez votre pochette carrée'); return; }
     const coutReel = premierGratuit ? 0 : prix;
     if (!premierGratuit && soldeOscart < prix) { setMsg(`Solde insuffisant. Il vous faut ${prix} Oscart. Rechargez votre portefeuille.`); return; }
     try {
@@ -1349,6 +1383,7 @@ export function PublierContenuTab({ user, soldeOscart, artistName, onRecharge }:
         artistEmail: user.email, artistName, artistUid: user.uid,
         titre: titre.trim(), type, categorie, fileUrl, pochetteUrl,
         prixPaye: coutReel, gratuit: premierGratuit, statut: 'en_attente',
+        ...(studioProjetId ? { studioProjetId } : {}),
         createdAt: new Date().toISOString(),
       });
       // 1er contenu offert : on désactive la gratuité pour la suite
@@ -1363,7 +1398,7 @@ export function PublierContenuTab({ user, soldeOscart, artistName, onRecharge }:
         text: `Nouvelle soumission de ${artistName} : "${titre.trim()}" (${PRIX_PUBLICATION[type].label}). À écouter et valider.`,
         lien: fileUrl, createdAt: new Date().toISOString(),      });
       setMsg('Soumis ! Votre contenu sera écouté et validé sous peu.');
-      setTitre(''); setFile(null); setFileUrl(''); setPochetteUrl('');
+      setTitre(''); setFile(null); setFileUrl(''); setPochetteUrl(''); setStudioProjetId('');
     } catch(e:any) { setMsg('Erreur : ' + e.message); }
   };
 

@@ -1,19 +1,16 @@
 // ─────────────────────────────────────────────
-// STUDIO DONIEL ZIK — un vrai studio, en ligne (site doniel.art et appli).
+// STUDIO DONIEL ZIK — le studio de tout le monde (site doniel.art, appli, et
+// sur place dans nos locaux : c'est le même outil).
 //
-// Production complète (18 000 FCFA) :
-//   style → voix témoin → l'équipe livre 2 propositions (démo voix IA + instru
-//   avec chœurs) en écoute seule, signées → l'artiste choisit et paie →
-//   l'instru propre se débloque → prise de voix finale → arrangement final.
-// Sur ton beat (18 000 FCFA) / Remastering / Remixage (12 000 FCFA) :
-//   envoi → l'équipe prépare le titre → aperçu signé → paiement → téléchargement.
+// Parcours : l'artiste enregistre (a cappella ou sur son beat) → choisit sa
+// formule (maquette, semi-fini ou fini) → envoie → l'équipe dépose
+// le titre → l'artiste écoute l'aperçu signé → paie par Mobile Money et écrit
+// sur WhatsApp avec sa référence → l'admin clique « Marquer payé » → il télécharge.
+// Aucun paiement en ligne dans le Studio. Pas d'option Express.
 //
 // Collections Firestore :
 //   studio_projets/{id}    — un projet = un titre (aperçus signés uniquement)
 //   studio_livrables/{id}  — fichiers PROPRES, lisibles seulement après paiement
-//   studio_priorite/{uid}  — ancien Pack Priorité (écrit par le serveur)
-// Option Express 48 h : payée par projet à l'envoi (projet.prioritaire = true).
-// Les prix ne s'affichent qu'au moment de payer (et dans « Tarifs »).
 //   studio_config/signature — signature sonore choisie par l'admin
 // ─────────────────────────────────────────────
 import { Fragment, useState, useEffect, useRef } from 'react';
@@ -29,34 +26,36 @@ import {
   C, S, ADMIN_EMAIL, envoyerNotification, envoyerEmailNotif,
   CLOUDINARY_CLOUD, CLOUDINARY_UPLOAD_PRESET,
 } from '../lib/utils';
-import { avecSignature } from '../lib/signature-audio';
+import { avecSignature, mixageRapide } from '../lib/signature-audio';
 import { NavBas, BoutonProfil } from '../components/shared';
 
-// ── Services (le montant réellement facturé est recalculé côté serveur) ──
+// ── Formules (mêmes prix en ligne et en présentiel) ──
 export const SERVICES_STUDIO = {
-  production: { label: 'Production complète', fcfa: 18000, desc: 'Tu chantes, on crée ton instru et tes chœurs, tu poses ta voix finale' },
-  beat:       { label: 'Sur ton beat',        fcfa: 18000, desc: 'Tu chantes sur ton instru, on fait l\'arrangement final' },
-  remaster:   { label: 'Remastering',         fcfa: 12000, desc: 'Son plus fort et plus propre, prêt pour les plateformes' },
-  remix:      { label: 'Remixage',            fcfa: 12000, desc: 'Nouvel arrangement autour de ta chanson' },
+  maquette:  { label: 'Maquette',                  fcfa: 7000,   desc: 'Une première version de ton titre' },
+  semi_fini: { label: 'Semi-fini',                 fcfa: 20000,  desc: 'Arrangement avancé de ton titre' },
+  fini:      { label: 'Fini',                      fcfa: 40000,  desc: 'Arrangé, mixé et masterisé' },
+  maxi:      { label: 'Maxi-single 3 titres fini', fcfa: 100000, desc: 'Trois titres finis' },
 } as const;
 export type ServiceStudio = keyof typeof SERVICES_STUDIO;
-export type ServiceTitre = 'remaster' | 'remix';
-export const SERVICES_TITRE = { remaster: SERVICES_STUDIO.remaster, remix: SERVICES_STUDIO.remix };
-export const libelleService = (s?: string) => (s && s in SERVICES_STUDIO) ? SERVICES_STUDIO[s as ServiceStudio].label : 'Production';
+export const FORMULES_STUDIO = Object.keys(SERVICES_STUDIO) as ServiceStudio[];
+// Un projet du Studio = un titre : le maxi-single (plusieurs titres) n'est pas une formule à choisir
+export const FORMULES_TITRE: ServiceStudio[] = ['maquette', 'semi_fini', 'fini'];
+// Anciens services (projets envoyés avant le 14/12/2026)
+const ANCIENS_SERVICES: Record<string, string> = { production: 'Production complète', beat: 'Sur ton beat', remaster: 'Remastering', remix: 'Remixage' };
+export const libelleService = (s?: string) =>
+  (s && s in SERVICES_STUDIO) ? SERVICES_STUDIO[s as ServiceStudio].label : (s && ANCIENS_SERVICES[s]) || 'Projet';
 
-
-// Option Express : ce projet est traité sous 48 h, payée à l'envoi (une fois par projet).
-// (L'ancien Pack Priorité de 3 mois reste valable pour ceux qui l'ont déjà payé.)
-export const OPTION_EXPRESS = { label: 'Express 48 h', fcfa: 3000 };
-export const DELAI_PRIORITE = '48 h';
+// Paiement : Mobile Money au numéro du studio, puis message WhatsApp avec la référence
+export const NUMERO_STUDIO = '+225 07 20 00 89 93';
+export const WHATSAPP_STUDIO = '2250720008993';
+export const refProjet = (id: string) => 'DZ-' + (id || '').slice(0, 6).toUpperCase();
+export const lienWhatsApp = (texte: string) => `https://wa.me/${WHATSAPP_STUDIO}?text=${encodeURIComponent(texte)}`;
 export const DELAI_NORMAL = '7 à 10 jours';
-// « Réponse sous 48 h » / « Réponse en 7 jours et plus »
-export const delai = (prio: boolean) => prio ? `sous ${DELAI_PRIORITE}` : `en ${DELAI_NORMAL}`;
 
 export const STYLES_MUSIQUE = ['Gospel', 'Zouglou', 'Afrobeat', 'Coupé-décalé', 'Rumba', 'Rap', 'R&B', 'Reggae', 'Variété', 'Autre'];
 
 // Version des Conditions du Studio (à changer si le texte change)
-export const VERSION_CONDITIONS = '2026-12-03';
+export const VERSION_CONDITIONS = '2026-12-14';
 
 export const TYPES_PISTE: { id: string, label: string }[] = [
   { id: 'lead',     label: 'Voix lead' },
@@ -134,7 +133,7 @@ const champ: CSSProperties = {
 };
 const etiquette: CSSProperties = { display: 'block', color: C.textSoft, fontSize: 12, fontWeight: 700, marginBottom: 6 };
 
-type Prise = { id: string, type: string, blob: Blob, url: string, ext: string, secondes: number, importe?: boolean, nomFichier?: string };
+type Prise = { id: string, type: string, blob: Blob, url: string, ext: string, secondes: number, importe?: boolean, nomFichier?: string, decalageMs?: number };
 function BadgeStatut({ statut, clair }: { statut: string, clair?: boolean }) {
   const s = STATUTS_STUDIO[statut] || { label: statut, couleur: '#8098b8' };
   return (
@@ -157,20 +156,6 @@ export function CarteProjetArtiste({ p, onChanter }: { p: any, onChanter?: (p: a
     getDoc(doc(db, 'studio_livrables', p.id)).then(d => setLivrable(d.exists() ? d.data() : null)).catch(() => setLivrable(null));
   }, [p.id, p.statut]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const payer = async () => {
-    setErreur(''); setChargement('payer');
-    try {
-      const u = auth.currentUser; if (!u) throw new Error('Reconnecte-toi pour payer.');
-      const r = await fetch('/api/studio-paiement', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ projetId: p.id, idToken: await u.getIdToken() }),
-      });
-      const d = await r.json();
-      if (d.ok && d.url) { window.location.href = d.url; return; }
-      throw new Error(d.error || 'Erreur, réessaie.');
-    } catch (e: any) { setErreur(e.message || 'Erreur, réessaie.'); }
-    setChargement('');
-  };
   const choisir = async (i: number) => {
     setErreur('');
     try { await updateDoc(doc(db, 'studio_projets', p.id), { choix: i, majLe: new Date().toISOString() }); }
@@ -182,26 +167,17 @@ export function CarteProjetArtiste({ p, onChanter }: { p: any, onChanter?: (p: a
     catch { setErreur('Impossible d\'annuler : le studio a peut-être déjà commencé.'); }
   };
 
-  const prix = (p.service && p.service in SERVICES_STUDIO) ? SERVICES_STUDIO[p.service as ServiceStudio].fcfa : 12000;
   const ecouteSeule = { controlsList: 'nodownload noplaybackrate', onContextMenu: (e: any) => e.preventDefault() } as any;
   const instruChoisie = livrable?.propositions?.[p.choix ?? 0]?.instruUrl || '';
   const finalUrl = livrable?.finalUrl || p.finalUrl || '';
   const lienTelecharger = (u: string) => u.replace('/upload/', '/upload/fl_attachment/');
-  const boutonPayer = (texte: string) => (
-    <button disabled={!!chargement} onClick={payer}
-      style={{ ...bouton3D(C.blue, '#0050d0'), width: '100%', display: 'flex', justifyContent: 'space-between', gap: 8, marginTop: 4 }}>
-      <span>{chargement ? 'Redirection...' : texte}</span><span>{fcfa(prix)}</span>
-    </button>
-  );
-
   return (
     <div style={carte3D}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, marginBottom: 8 }}>
         <div style={{ minWidth: 0 }}>
           <p style={{ margin: 0, color: C.text, fontWeight: 900, fontSize: 16, overflowWrap: 'anywhere' }}>{p.titre || 'Sans titre'}</p>
           <p style={{ margin: '3px 0 0', color: C.textSoft, fontSize: 12 }}>
-            {p.prioritaire && <span style={{ color: C.gold, fontWeight: 900 }}>⚡ Priorité · </span>}
-            {libelleService(p.service)}{p.style ? ' · ' + p.style : ''} · {dateCourte(p.createdAt)}
+            {refProjet(p.id)} · {libelleService(p.service)}{p.style ? ' · ' + p.style : ''} · {dateCourte(p.createdAt)}
           </p>
         </div>
         <BadgeStatut statut={p.statut} />
@@ -209,7 +185,7 @@ export function CarteProjetArtiste({ p, onChanter }: { p: any, onChanter?: (p: a
 
       {(p.statut === 'envoye' || p.statut === 'en_production') && (
         <p style={{ margin: '6px 0 0', color: C.textSoft, fontSize: 13, lineHeight: 1.6 }}>
-          Le studio travaille sur ta musique. Réponse {delai(!!p.prioritaire)}, tu seras notifié.
+          Le studio travaille sur ta musique. Tu seras notifié dès que c'est prêt.
         </p>
       )}
       {p.statut === 'envoye' && <button style={{ ...boutonDiscret, marginTop: 10, fontSize: 12 }} onClick={annuler}>Annuler ce projet</button>}
@@ -236,7 +212,7 @@ export function CarteProjetArtiste({ p, onChanter }: { p: any, onChanter?: (p: a
             );
           })}
           <p style={{ margin: '0 0 8px', color: C.textSoft, fontSize: 11 }}>Écoute seule, avec la signature Doniel Zik. Après paiement, tu reçois l'instru propre.</p>
-          {typeof p.choix === 'number' ? boutonPayer('Payer et débloquer mon instru') : <p style={{ margin: 0, color: C.gold, fontSize: 12, fontWeight: 800 }}>Choisis une proposition pour continuer.</p>}
+          {typeof p.choix === 'number' ? <BlocPaiement p={p} /> : <p style={{ margin: 0, color: C.gold, fontSize: 12, fontWeight: 800 }}>Choisis une proposition pour continuer.</p>}
         </div>
       )}
 
@@ -265,10 +241,10 @@ export function CarteProjetArtiste({ p, onChanter }: { p: any, onChanter?: (p: a
       {/* Beat, remastering, remixage : aperçu signé puis paiement */}
       {p.statut === 'extrait_dispo' && (p.apercuUrl || p.extraitUrl) && (
         <div style={{ marginTop: 10 }}>
-          <p style={{ margin: '0 0 8px', color: '#bff5e3', fontSize: 13, fontWeight: 800 }}>Ton titre est prêt. Écoute l'aperçu :</p>
+          <p style={{ margin: '0 0 8px', color: '#bff5e3', fontSize: 13, fontWeight: 800 }}>Ton titre est prêt. Écoute l'extrait :</p>
           <audio src={p.apercuUrl || p.extraitUrl} controls {...ecouteSeule} style={{ width: '100%', marginBottom: 6 }} />
-          <p style={{ margin: '0 0 10px', color: C.textSoft, fontSize: 11 }}>Aperçu avec la signature Doniel Zik. Après paiement, tu télécharges le titre propre.</p>
-          {boutonPayer('Payer et télécharger')}
+          <p style={{ margin: '0 0 10px', color: C.textSoft, fontSize: 11 }}>Extrait avec la signature Doniel Zik. Après paiement, tu télécharges ton titre complet, ici sur la plateforme.</p>
+          <BlocPaiement p={p} />
         </div>
       )}
 
@@ -280,12 +256,41 @@ export function CarteProjetArtiste({ p, onChanter }: { p: any, onChanter?: (p: a
               <audio src={finalUrl} controls style={{ width: '100%', marginBottom: 10 }} />
               <a href={lienTelecharger(finalUrl)} target="_blank" rel="noopener noreferrer"
                 style={{ ...bouton3D('#00D49A', '#009a70'), display: 'block', textAlign: 'center', textDecoration: 'none' }}>Télécharger mon titre</a>
+              <a href={`/artiste?tab=publier&studio=${p.id}`}
+                style={{ ...bouton3D(C.blue, '#0050d0'), display: 'block', textAlign: 'center', textDecoration: 'none', marginTop: 12 }}>Publier sur Doniel Zik</a>
+              <p style={{ margin: '8px 0 0', color: C.textSoft, fontSize: 11, textAlign: 'center' }}>Ajoute ta pochette carrée. Publication validée par l'équipe.</p>
             </>
           ) : <p style={{ color: C.textSoft, fontSize: 12 }}>Chargement...</p>}
         </div>
       )}
 
+      {!['propositions_dispo', 'extrait_dispo', 'annule'].includes(p.statut) && (
+        <a href={lienWhatsApp(`Bonjour Doniel Zik, au sujet de mon projet « ${p.titre || 'Sans titre'} » (réf. ${refProjet(p.id)}) : `)}
+          target="_blank" rel="noopener noreferrer" style={{ display: 'inline-block', marginTop: 12, color: '#7fe3b0', fontSize: 12, fontWeight: 800, textDecoration: 'none' }}>
+          Une question ? WhatsApp
+        </a>
+      )}
       {erreur && <p style={{ margin: '10px 0 0', color: C.alert, fontSize: 13 }}>{erreur}</p>}
+    </div>
+  );
+}
+
+// Paiement hors ligne : Mobile Money + message WhatsApp avec la référence du projet
+function BlocPaiement({ p }: { p: any }) {
+  const prix = (p.service && p.service in SERVICES_STUDIO) ? SERVICES_STUDIO[p.service as ServiceStudio].fcfa : 0;
+  const ref = refProjet(p.id);
+  const message = `Bonjour Doniel Zik, je paie mon projet « ${p.titre || 'Sans titre'} » (réf. ${ref}${prix ? ', ' + fcfa(prix) : ''}). Voici ma preuve de paiement :`;
+  return (
+    <div style={{ marginTop: 6, padding: 14, borderRadius: 16, background: 'linear-gradient(160deg,rgba(0,212,154,0.16),rgba(8,20,45,0.6))',
+      border: '1px solid rgba(0,212,154,0.4)', boxShadow: '0 8px 18px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.1)' }}>
+      <p style={{ margin: '0 0 4px', color: '#fff', fontWeight: 900, fontSize: 14 }}>Débloquer ton titre{prix ? ' · ' + fcfa(prix) : ''}</p>
+      <p style={{ margin: '0 0 12px', color: C.textSoft, fontSize: 12, lineHeight: 1.55 }}>
+        Ton titre se télécharge ici, sur Doniel Zik. Aucun fichier n'est envoyé sur WhatsApp.<br />
+        1. Paie par Mobile Money au <b style={{ color: '#fff' }}>{NUMERO_STUDIO}</b><br />
+        2. Envoie ta preuve sur WhatsApp, réf. <b style={{ color: '#fff' }}>{ref}</b>
+      </p>
+      <a href={lienWhatsApp(message)} target="_blank" rel="noopener noreferrer"
+        style={{ ...bouton3D('#25D366', '#128C4A'), display: 'block', textAlign: 'center', textDecoration: 'none' }}>Envoyer sur WhatsApp</a>
     </div>
   );
 }
@@ -323,8 +328,8 @@ export function StudioVocalAdmin() {
       <div style={S.card}>
         <h2 style={{ fontFamily: 'serif', fontSize: 20, fontWeight: 800, margin: '0 0 6px' }}>Studio</h2>
         <p style={{ color: '#5a7090', fontSize: 13, margin: 0, lineHeight: 1.6 }}>
-          Tu déposes toujours des fichiers PROPRES : la signature sonore est ajoutée automatiquement sur ce que l'artiste écoute avant de payer.
-          ⚡ EXPRESS : sous 48 h. STANDARD : 7 à 10 jours.
+          Dépose toujours des fichiers PROPRES : la signature sonore est ajoutée automatiquement sur l'aperçu.
+          Quand l'artiste a payé par Mobile Money (référence DZ-… sur WhatsApp), clique « Marquer payé » : son téléchargement se débloque.
         </p>
       </div>
       <SignatureSonoreAdmin />
@@ -378,13 +383,13 @@ function SignatureSonoreAdmin() {
 }
 
 // Dépose un fichier propre + crée son aperçu signé. Renvoie les deux adresses.
-async function deposerAvecApercu(f: File, nom: string, etape: (t: string) => void): Promise<{ propre: string, apercu: string }> {
+async function deposerAvecApercu(f: File, nom: string, etape: (t: string) => void, extrait?: { debut: number, duree: number }): Promise<{ propre: string, apercu: string }> {
   etape('Envoi du fichier propre...');
   const propre = await envoyerAudio(f, `${nom}.${f.name.split('.').pop() || 'mp3'}`);
   etape('Ajout de la signature sonore...');
   let sig = '';
   try { const d = await getDoc(doc(db, 'studio_config', 'signature')); sig = d.exists() ? (d.data().url || '') : ''; } catch { /* carillon */ }
-  const signe = await avecSignature(f, sig || undefined);
+  const signe = await avecSignature(f, sig || undefined, extrait);
   etape('Envoi de l\'aperçu signé...');
   const apercu = await envoyerAudio(signe, `${nom}_apercu.mp3`);
   return { propre, apercu };
@@ -396,6 +401,10 @@ export function CarteProjetAdmin({ p }: { p: any }) {
   const [demo, setDemo] = useState<File | null>(null);
   const [instru, setInstru] = useState<File | null>(null);
   const [livrable, setLivrable] = useState<any>(null);
+  // L'artiste n'écoute qu'un extrait découpé (signé) avant de payer
+  const [avecExtrait, setAvecExtrait] = useState(true);
+  const [extraitDebut, setExtraitDebut] = useState(30);
+  const [extraitDuree, setExtraitDuree] = useState(60);
   const ref = doc(db, 'studio_projets', p.id);
   const refLivrable = doc(db, 'studio_livrables', p.id);
   const service = p.service || 'production';
@@ -434,7 +443,7 @@ export function CarteProjetAdmin({ p }: { p: any }) {
   const deposerTitreFini = async (f: File) => {
     setErreur('');
     try {
-      const r = await deposerAvecApercu(f, `${base}_final`, setEnvoi);
+      const r = await deposerAvecApercu(f, `${base}_final`, setEnvoi, avecExtrait ? { debut: extraitDebut, duree: extraitDuree } : undefined);
       await setDoc(refLivrable, { uid: p.uid, finalUrl: r.propre }, { merge: true });
       await maj({ apercuUrl: r.apercu, statut: 'extrait_dispo', apercuLe: new Date().toISOString() });
       prevenir(`Ton titre « ${p.titre} » est prêt ! Écoute l'aperçu et débloque-le.`, 'Ton titre est prêt');
@@ -455,10 +464,11 @@ export function CarteProjetAdmin({ p }: { p: any }) {
   };
 
   const marquerPaye = async () => {
-    if (!confirm('Confirmer que cet artiste a payé hors ligne (espèces, Mobile Money direct) ?')) return;
+    if (!confirm(`Confirmer le paiement de ${refProjet(p.id)} (Mobile Money ou espèces) ?`)) return;
     const maintenant = new Date().toISOString();
+    const montant = (service in SERVICES_STUDIO) ? SERVICES_STUDIO[service as ServiceStudio].fcfa : 0;
     if (service === 'production') await maj({ statut: 'instru_debloquee', payeLe: maintenant, formule: 'hors_ligne', choix: p.choix ?? 0 });
-    else await maj({ statut: 'livre', payeLe: maintenant, livreLe: maintenant, formule: 'hors_ligne' });
+    else await maj({ statut: 'livre', payeLe: maintenant, livreLe: maintenant, formule: 'hors_ligne', ...(montant ? { montant } : {}) });
   };
 
   const telecharger = (url: string) => url.replace('/upload/', '/upload/fl_attachment/');
@@ -499,19 +509,20 @@ export function CarteProjetAdmin({ p }: { p: any }) {
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'flex-start', flexWrap: 'wrap', marginBottom: 8 }}>
         <div style={{ minWidth: 0 }}>
           <p style={{ margin: 0, fontWeight: 800, fontSize: 16, overflowWrap: 'anywhere' }}>{p.titre}</p>
-          <p style={{ margin: '3px 0 0', color: '#5a7090', fontSize: 12 }}>{p.nomArtiste} · {p.email} · {dateCourte(p.createdAt)}</p>
+          <p style={{ margin: '3px 0 0', color: '#5a7090', fontSize: 12 }}><b>{refProjet(p.id)}</b> · {p.nomArtiste} · {p.email} · {dateCourte(p.createdAt)}</p>
         </div>
         <BadgeStatut statut={p.statut} clair />
       </div>
-      <p style={{ margin: '0 0 4px', fontSize: 13 }}><b>Service :</b> {libelleService(p.service)}</p>
+      <p style={{ margin: '0 0 4px', fontSize: 13 }}><b>Formule :</b> {libelleService(p.service)}{p.service in SERVICES_STUDIO ? ' · ' + fcfa(SERVICES_STUDIO[p.service as ServiceStudio].fcfa) : ''}</p>
       {p.style && <p style={{ margin: '0 0 4px', fontSize: 13 }}><b>Style :</b> {p.style}</p>}
       {p.notes && <p style={{ margin: '0 0 8px', fontSize: 13, whiteSpace: 'pre-wrap', color: '#1a2340' }}><b>Instructions :</b> {p.notes}</p>}
       {p.montant ? <p style={{ margin: '0 0 8px', fontSize: 12, color: '#5a7090' }}>Payé : {fcfa(p.montant)}{p.formule === 'hors_ligne' ? ' (hors ligne)' : ''}</p> : null}
       {p.paiementEnTrop && <p style={{ margin: '0 0 8px', fontSize: 12, color: '#c0183a', fontWeight: 800 }}>Attention : paiement en double (réf. {p.paiementEnTrop})</p>}
 
+      {p.mixageUrl && blocAudio('▶ Écoute rapide (beat + voix mélangés)', p.mixageUrl)}
       {p.fichierUrl && blocAudio(`Titre envoyé (${libelleService(p.service)})`, p.fichierUrl)}
       {p.beatUrl && blocAudio('Beat de l\'artiste', p.beatUrl)}
-      {(p.pistes || []).map((pi: any, i: number) => blocAudio(`${service === 'production' ? 'Voix témoin' : 'Voix'} ${i + 1} · ${labelPiste(pi.type)}${pi.secondes ? ' · ' + duree(pi.secondes) : ''}`, pi.url))}
+      {(p.pistes || []).map((pi: any, i: number) => blocAudio(`${service === 'production' ? 'Voix témoin' : 'Voix'} ${i + 1} · ${labelPiste(pi.type)}${pi.secondes ? ' · ' + duree(pi.secondes) : ''}${pi.decalageMs ? ` · à avancer de ${pi.decalageMs} ms` : ''}`, pi.url))}
 
       {(livrable?.propositions || []).map((pr: any, i: number) => (
         <div key={'pr' + i} style={{ border: '1px solid ' + (p.choix === i ? '#00a070' : '#dbe6f5'), borderRadius: 12, padding: 10, marginBottom: 8 }}>
@@ -541,6 +552,17 @@ export function CarteProjetAdmin({ p }: { p: any }) {
         )}
 
         {service !== 'production' && ['envoye', 'en_production', 'extrait_dispo'].includes(p.statut) && (
+          <div style={{ width: '100%', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: 12, color: '#1a2340' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700 }}>
+              <input type="checkbox" checked={avecExtrait} onChange={e => setAvecExtrait(e.target.checked)} /> L'artiste écoute un extrait
+            </label>
+            {avecExtrait && <>
+              <span>à partir de <input type="number" min={0} value={extraitDebut} onChange={e => setExtraitDebut(Math.max(0, Number(e.target.value) || 0))} style={{ width: 56 }} /> s</span>
+              <span>pendant <input type="number" min={15} value={extraitDuree} onChange={e => setExtraitDuree(Math.max(15, Number(e.target.value) || 60))} style={{ width: 56 }} /> s</span>
+            </>}
+          </div>
+        )}
+        {service !== 'production' && ['envoye', 'en_production', 'extrait_dispo'].includes(p.statut) && (
           <label style={{ ...S.btn, display: 'inline-block', opacity: envoi ? 0.6 : 1 }}>
             {p.apercuUrl ? 'Remplacer le titre fini' : 'Déposer le titre fini (propre)'}
             <input type="file" accept="audio/*" style={{ display: 'none' }} disabled={!!envoi}
@@ -557,7 +579,7 @@ export function CarteProjetAdmin({ p }: { p: any }) {
           </label>
         )}
 
-        {['propositions_dispo', 'extrait_dispo'].includes(p.statut) && <button style={S.btn2} onClick={marquerPaye}>Marquer payé (hors ligne)</button>}
+        {['propositions_dispo', 'extrait_dispo'].includes(p.statut) && <button style={S.btn2} onClick={marquerPaye}>Marquer payé</button>}
       </div>
       {envoi && <p style={{ margin: '8px 0 0', color: '#1a6bff', fontSize: 13 }}>{envoi}</p>}
       {erreur && <p style={{ margin: '8px 0 0', color: '#e04060', fontSize: 13 }}>{erreur}</p>}
@@ -571,6 +593,26 @@ export function CarteProjetAdmin({ p }: { p: any }) {
 // Cris), gros bouton rouge, « Envoyer au studio ». Le compte n'est demandé
 // qu'au moment de l'envoi. Tarifs et Projets s'ouvrent à part.
 // ═════════════════════════════════════════════
+// Retour voix : l'artiste s'entend dans ses écouteurs avec un peu de réverb et
+// un léger delay. Le fichier enregistré, lui, reste sec (sans effet).
+function reponseReverb(ctx: BaseAudioContext, sec = 1.6): AudioBuffer {
+  const n = Math.round(ctx.sampleRate * sec);
+  const b = ctx.createBuffer(2, n, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3); }
+  return b;
+}
+function brancherRetourVoix(ctx: AudioContext, source: AudioNode) {
+  const sec = ctx.createGain(); sec.gain.value = 0.85;
+  source.connect(sec).connect(ctx.destination);
+  const reverb = ctx.createConvolver(); reverb.buffer = reponseReverb(ctx);
+  const gReverb = ctx.createGain(); gReverb.gain.value = 0.22;
+  source.connect(reverb).connect(gReverb).connect(ctx.destination);
+  const delay = ctx.createDelay(1); delay.delayTime.value = 0.16;
+  const retour = ctx.createGain(); retour.gain.value = 0.18;
+  const gDelay = ctx.createGain(); gDelay.gain.value = 0.12;
+  source.connect(delay); delay.connect(retour).connect(delay); delay.connect(gDelay).connect(ctx.destination);
+}
+
 const PISTES_CONSOLE = [
   { id: 'lead',     label: 'Voix lead', court: 'Lead',     couleur: '#5BB0FF' },
   { id: 'choeur',   label: 'Chœurs',    court: 'Chœurs',   couleur: '#b388ff' },
@@ -645,14 +687,7 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
   const [style, setStyle] = useState('');
   const [styleAutre, setStyleAutre] = useState('');
   const [nbChoeurs, setNbChoeurs] = useState(1);
-  const [service, setService] = useState<ServiceTitre>('remaster');
-  const [titreExistant, setTitreExistant] = useState<{ file: File, url: string, pics: number[] } | null>(null);
-  const [prioriteJusqu, setPrioriteJusqu] = useState(0);
-  const prioritaire = prioriteJusqu > Date.now();
-  // Option Express choisie pour ce projet (inutile si l'ancien Pack Priorité est actif)
-  const [expressChoisi, setExpressChoisi] = useState(false);
-  const express = prioritaire || expressChoisi;
-
+  const [retourVoix, setRetourVoix] = useState(false);
   const recRef = useRef<MediaRecorder | null>(null);
   const fluxRef = useRef<MediaStream | null>(null);
   const morceauxRef = useRef<Blob[]>([]);
@@ -671,7 +706,7 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
   const armeEnCoursRef = useRef('lead');
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const historiqueRef = useRef<number[]>([]);
-  const MAX_SECONDES = 8 * 60;
+  const MAX_SECONDES = 6 * 60; // 6 minutes par prise
 
   // Projets et crédits du compte connecté
   useEffect(() => {
@@ -681,16 +716,8 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
       liste.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       setProjets(liste);
     }, () => {});
-    const u3 = onSnapshot(doc(db, 'studio_priorite', user.uid), d => setPrioriteJusqu(d.exists() ? (d.data().jusquAuMs || 0) : 0), () => {});
-    return () => { u1(); u3(); };
+    return () => { u1(); };
   }, [user?.uid]);
-
-  // Retour de la page de paiement
-  useEffect(() => {
-    const p = new URLSearchParams(window.location.search).get('paiement');
-    if (p === 'succes') setInfo('Paiement reçu ! Ton projet est débloqué ci-dessous (quelques secondes peuvent être nécessaires).');
-    if (p === 'echec') setInfo('Le paiement n\'a pas abouti. Tu peux réessayer.');
-  }, []);
 
   // Onde en direct (dessinée en continu sur le canvas)
   const dessiner = () => {
@@ -742,14 +769,17 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
     lecteurRef.current?.pause();
   };
   // Joue plusieurs pistes ensemble, calées au même départ
-  const jouerEnsemble = (bufs: AudioBuffer[], quandFini?: () => void) => {
+  // sauts : secondes à sauter au début de chaque piste (une voix est avancée de son décalage)
+  const AVANCE = 0.08;
+  const jouerEnsemble = (bufs: AudioBuffer[], quandFini?: () => void, sauts: number[] = []) => {
     const ctx = contexteLecture();
-    const depart = ctx.currentTime + 0.08;
+    const depart = ctx.currentTime + AVANCE;
     let plusLongue: AudioBufferSourceNode | null = null, duree = 0;
-    bufs.forEach(b => {
-      const src = ctx.createBufferSource(); src.buffer = b; src.connect(ctx.destination); src.start(depart);
+    bufs.forEach((b, i) => {
+      const saut = Math.min(sauts[i] || 0, Math.max(0, b.duration - 0.05));
+      const src = ctx.createBufferSource(); src.buffer = b; src.connect(ctx.destination); src.start(depart, saut);
       sourcesRef.current.push(src);
-      if (b.duration > duree) { duree = b.duration; plusLongue = src; }
+      if (b.duration - saut > duree) { duree = b.duration - saut; plusLongue = src; }
     });
     if (plusLongue && quandFini) (plusLongue as AudioBufferSourceNode).onended = quandFini;
   };
@@ -762,10 +792,10 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
       document.getElementById('dz-style')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
-    const accompagnement = [...(beat ? [{ cle: 'beat:' + beat.url, url: beat.url }] : []), ...prises.map(p => ({ cle: p.id, url: p.url }))];
+    const accompagnement = [...(beat ? [{ cle: 'beat:' + beat.url, url: beat.url, saut: 0 }] : []), ...prises.map(p => ({ cle: p.id, url: p.url, saut: (p.decalageMs || 0) / 1000 }))];
     if (accompagnement.length && !ecouteursOk.current) {
-      if (!confirm('Mets tes écouteurs (filaires de préférence, Bluetooth possible) : tu vas entendre ce qui est déjà enregistré pendant que tu chantes. C\'est fait ?')) return;
       ecouteursOk.current = true;
+      if (!confirm('Conseil : avec des écouteurs (filaires de préférence), ton son sera bien meilleur. Sans écouteurs, la musique s\'entend aussi dans ta voix.\n\nOK pour enregistrer.')) return;
     }
     couperLecture(); setLecture('');
     // Prépare le retour casque avant d'ouvrir le micro
@@ -792,7 +822,9 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
         ctxRef.current = ctx;
         const analyseur = ctx.createAnalyser();
         analyseur.fftSize = 512;
-        ctx.createMediaStreamSource(flux).connect(analyseur);
+        const sourceMicro = ctx.createMediaStreamSource(flux);
+        sourceMicro.connect(analyseur);
+        if (retourVoix) brancherRetourVoix(ctx, sourceMicro);
         const tampon = new Uint8Array(analyseur.fftSize);
         let image = 0;
         const boucle = () => {
@@ -812,6 +844,11 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
       morceauxRef.current = [];
       armeEnCoursRef.current = arme;
       rec.ondataavailable = e => { if (e.data && e.data.size > 0) morceauxRef.current.push(e.data); };
+      // Décalage de cette prise par rapport au beat : avance de lecture + retard du casque + retard du micro
+      const ctxL: any = audioRef.current;
+      const latMicro = Number((flux.getAudioTracks()[0]?.getSettings() as any)?.latency) || 0;
+      const decalageMs = bufsAccomp.length
+        ? Math.round((AVANCE + (ctxL?.outputLatency || 0) + (ctxL?.baseLatency || 0) + latMicro) * 1000) : 0;
       rec.onstop = async () => {
         const blob = new Blob(morceauxRef.current, { type: rec.mimeType || fmt.mime || 'audio/webm' });
         const sec = Math.round((Date.now() - debutRef.current) / 1000);
@@ -819,14 +856,14 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
         if (blob.size > 0) {
           const id = Math.random().toString(36).slice(2);
           const type = armeEnCoursRef.current;
-          setPrises(ps => [...ps, { id, type, blob, url: URL.createObjectURL(blob), ext: fmt.ext, secondes: sec, pics: [] }]);
+          setPrises(ps => [...ps, { id, type, blob, url: URL.createObjectURL(blob), ext: fmt.ext, secondes: sec, decalageMs, pics: [] }]);
           const pics = await formeOnde(blob);
           setPrises(ps => ps.map(p => p.id === id ? { ...p, pics } : p));
         }
       };
       recRef.current = rec;
       // Le beat et les prises déjà faites jouent dans le casque pendant la nouvelle prise
-      if (bufsAccomp.length) jouerEnsemble(bufsAccomp);
+      if (bufsAccomp.length) jouerEnsemble(bufsAccomp, undefined, accompagnement.map(a => a.saut));
       rec.start(1000);
       debutRef.current = Date.now();
       setSecondes(0);
@@ -873,9 +910,9 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
     if (lecture === 'tout') { setLecture(''); return; }
     contexteLecture(); setLecture('tout');
     try {
-      const pistes = [...(beat ? [{ cle: 'beat:' + beat.url, url: beat.url }] : []), ...prises.map(p => ({ cle: p.id, url: p.url }))];
+      const pistes = [...(beat ? [{ cle: 'beat:' + beat.url, url: beat.url, saut: 0 }] : []), ...prises.map(p => ({ cle: p.id, url: p.url, saut: (p.decalageMs || 0) / 1000 }))];
       const bufs = await Promise.all(pistes.map(p => tampon(p.cle, p.url)));
-      jouerEnsemble(bufs, () => setLecture(l => l === 'tout' ? '' : l));
+      jouerEnsemble(bufs, () => setLecture(l => l === 'tout' ? '' : l), pistes.map(p => p.saut));
     } catch { setLecture(''); }
   };
 
@@ -892,16 +929,8 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
     const pics = await formeOnde(f, 60);
     setBeat(b => b && b.url === url ? { ...b, pics } : b);
   };
-  const importerTitreExistant = async (f: File) => {
-    if (titreExistant) URL.revokeObjectURL(titreExistant.url);
-    const url = URL.createObjectURL(f);
-    setTitreExistant({ file: f, url, pics: [] });
-    const pics = await formeOnde(f, 60);
-    setTitreExistant(t => t && t.url === url ? { ...t, pics } : t);
-  };
   const styleFinal = style === 'Autre' ? styleAutre.trim() : style;
-  const styleRequis = !projetFinal && (mode === 'chanter' || service === 'remix');
-  const serviceActuel: ServiceStudio = mode === 'existant' ? service : (beat ? 'beat' : 'production');
+  const styleRequis = !projetFinal;
 
   const chanterSurInstru = async (p: any, instruUrl: string) => {
     setErreur(''); setInfo('');
@@ -934,7 +963,7 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
       }
       const maintenant = new Date().toISOString();
       await updateDoc(doc(db, 'studio_projets', projetFinal.id), { statut: 'voix_finale', pistesFinales: pistes, voixFinaleLe: maintenant, majLe: maintenant });
-      const texte = `Studio${prioritaire ? ' ⚡ PRIORITÉ' : ''} — voix finale reçue pour « ${projetFinal.titre} » (${pistes.length} piste${pistes.length > 1 ? 's' : ''}). À arranger.`;
+      const texte = `Studio — voix finale reçue pour « ${projetFinal.titre} » (${pistes.length} piste${pistes.length > 1 ? 's' : ''}). À arranger.`;
       envoyerNotification({ to: ADMIN_EMAIL, type: 'studio_admin', text: texte, lien: '/admin?tab=studiovocal' });
       envoyerEmailNotif(ADMIN_EMAIL, 'Studio : voix finale reçue', texte);
       prises.forEach(x => URL.revokeObjectURL(x.url)); setPrises([]);
@@ -956,6 +985,9 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
     setPrises(ps => { const p = ps.find(x => x.id === id); if (p) URL.revokeObjectURL(p.url); return ps.filter(x => x.id !== id); });
   };
 
+  // Compte obligatoire : pas de compte, pas de Studio
+  if (!user) return <ConnexionStudio artistName={artistName} />;
+
   // ── Écran Projets ──
   if (vue === 'projets') {
     return (
@@ -973,8 +1005,7 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
     );
   }
 
-  const pret = mode === 'chanter' ? prises.length > 0 && !enregistre : !!titreExistant;
-  const infoService = projetFinal ? null : SERVICES_STUDIO[serviceActuel];
+  const pret = prises.length > 0 && !enregistre;
   const pistesVisibles = PISTES_CONSOLE.filter(pi => !/^choeur[2-4]$/.test(pi.id) || Number(pi.id.slice(-1)) <= nbChoeurs);
 
   return (
@@ -1004,24 +1035,6 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
           </div>
           <button style={{ ...boutonDiscret, padding: '6px 12px', fontSize: 12 }} disabled={enregistre || !!envoiFinal} onClick={quitterPriseFinale}>Quitter</button>
         </div>
-      )}
-
-      {/* Chanter / Titre existant */}
-      {!projetFinal && <div style={{ display: 'flex', gap: 4, padding: 4, borderRadius: 14, marginBottom: 12, background: 'rgba(0,0,0,0.3)', boxShadow: 'inset 0 2px 6px rgba(0,0,0,0.4)' }}>
-        {([['chanter', 'Chanter'], ['existant', 'Titre existant']] as const).map(([k, l]) => (
-          <button key={k} disabled={enregistre} onClick={() => { setMode(k); setErreur(''); couperLecture(); setLecture(''); }}
-            style={{ flex: 1, padding: '10px 0', borderRadius: 11, border: 'none', cursor: 'pointer', fontWeight: 900, fontSize: 13,
-              background: mode === k ? 'linear-gradient(180deg,#3d9bff,#0a6be0)' : 'transparent', color: mode === k ? '#fff' : C.textSoft,
-              boxShadow: mode === k ? '0 3px 0 #0040a0, inset 0 1px 0 rgba(255,255,255,0.3)' : 'none' }}>{l}</button>
-        ))}
-      </div>}
-
-      {/* Service et prix (Production complète ou Sur ton beat selon qu'un beat est importé) */}
-      {infoService && mode === 'chanter' && (
-        <p style={{ margin: '0 0 12px', color: C.textSoft, fontSize: 12, lineHeight: 1.5 }}>
-          <b style={{ color: '#fff' }}>{infoService.label}</b>
-          <br />{beat ? 'Tu chantes sur ton beat, on fait l\'arrangement final.' : 'Chante ta voix témoin : on crée ton instru et tes chœurs, puis tu poses ta voix finale.'}
-        </p>
       )}
 
       {/* Style de musique */}
@@ -1173,79 +1186,22 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
             : <span style={{ width: 30, height: 30, borderRadius: '50%', background: '#fff', boxShadow: 'inset 0 -3px 0 rgba(0,0,0,0.15)' }} />}
         </button>
 
-        <span title="Mets tes écouteurs" style={{ width: 52, height: 52, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
-          background: beat ? 'linear-gradient(180deg,#6a5413,#3f320b)' : 'linear-gradient(180deg,#2a4f8a,#173563)',
-          boxShadow: '0 5px 0 #0c2147, 0 10px 18px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.25)' }}>
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={beat ? '#F5C84C' : '#cfe2ff'} strokeWidth="2.2" strokeLinecap="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1v-6h3zM3 19a2 2 0 0 0 2 2h1v-6H3z"/></svg>
-        </span>
+        <button title="Retour voix (réverb dans tes écouteurs)" aria-label="Retour voix" disabled={enregistre}
+          onClick={() => {
+            if (!retourVoix && !confirm('Retour voix : tu t\'entends dans tes écouteurs avec un peu de réverb, comme en studio. Ton enregistrement reste propre.\n\nÉcouteurs obligatoires pour cette option (sinon ça siffle). Activer ?')) return;
+            setRetourVoix(v => !v);
+          }}
+          style={{ width: 52, height: 52, borderRadius: '50%', border: 'none', cursor: enregistre ? 'default' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
+            background: retourVoix ? 'linear-gradient(180deg,#6a5413,#3f320b)' : 'linear-gradient(180deg,#2a4f8a,#173563)',
+            boxShadow: retourVoix ? '0 0 0 3px rgba(245,200,76,0.45), 0 5px 0 #2a2108, 0 10px 18px rgba(0,0,0,0.35)' : '0 5px 0 #0c2147, 0 10px 18px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.25)' }}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={retourVoix ? '#F5C84C' : '#cfe2ff'} strokeWidth="2.2" strokeLinecap="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1v-6h3zM3 19a2 2 0 0 0 2 2h1v-6H3z"/></svg>
+        </button>
       </div>
       <p style={{ textAlign: 'center', margin: '0 0 16px', color: '#7f97bf', fontSize: 11, fontWeight: 700 }}>
-        {beat || prises.length ? 'Écouteurs obligatoires : tu entends tes pistes en chantant' : 'Voix lead : pas besoin d\'écouteurs'}
+        {retourVoix ? 'Retour voix activé · écouteurs obligatoires' : beat || prises.length ? 'Conseillé : mets tes écouteurs, ton son sera bien meilleur' : 'A cappella : écouteurs facultatifs'}
       </p>
 
       </>}
-
-      {mode === 'existant' && (
-        <div style={{ marginBottom: 14 }}>
-          {(Object.keys(SERVICES_TITRE) as ServiceTitre[]).map(k => {
-            const actif = service === k;
-            return (
-              <button key={k} onClick={() => setService(k)}
-                style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 12, padding: '13px 14px', marginBottom: 10, borderRadius: 16, cursor: 'pointer',
-                  border: '1px solid ' + (actif ? '#5BB0FF' : 'rgba(120,170,255,0.18)'),
-                  background: actif ? 'linear-gradient(160deg,#2a5db0,#173563)' : 'linear-gradient(160deg,rgba(26,65,121,0.7),rgba(11,26,51,0.7))',
-                  boxShadow: actif ? '0 0 0 2px rgba(91,176,255,0.35), 0 8px 18px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.2)' : '0 6px 14px rgba(0,0,0,0.25)' }}>
-                <span style={{ width: 20, height: 20, borderRadius: '50%', flexShrink: 0, border: '2px solid ' + (actif ? '#fff' : '#5f7aa8'),
-                  background: actif ? 'radial-gradient(circle,#fff 0 35%,transparent 40%)' : 'transparent' }} />
-                <span style={{ flex: 1, minWidth: 0 }}>
-                  <span style={{ display: 'block', color: '#fff', fontWeight: 900, fontSize: 15 }}>{SERVICES_TITRE[k].label}</span>
-                  <span style={{ display: 'block', color: C.textSoft, fontSize: 12, marginTop: 2 }}>{SERVICES_TITRE[k].desc}</span>
-                </span>
-              </button>
-            );
-          })}
-          {titreExistant ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 16, background: 'rgba(8,20,45,0.6)', border: '1px solid rgba(120,170,255,0.25)' }}>
-              <button onClick={() => ecouter('titre', titreExistant.url)} aria-label="Écouter"
-                style={{ width: 40, height: 40, borderRadius: '50%', border: 'none', cursor: 'pointer', color: '#fff', flexShrink: 0,
-                  background: 'linear-gradient(180deg,#3d9bff,#0a6be0)', boxShadow: '0 3px 0 #0040a0' }}>{lecture === 'titre' ? '❚❚' : '▶'}</button>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <p style={{ margin: '0 0 4px', color: C.text, fontSize: 12, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{titreExistant.file.name}</p>
-                <MiniOnde pics={titreExistant.pics.length ? titreExistant.pics : Array(60).fill(0.15)} couleur="#5BB0FF" />
-              </div>
-              <button onClick={() => { if (lecture === 'titre') { couperLecture(); setLecture(''); } URL.revokeObjectURL(titreExistant.url); setTitreExistant(null); }}
-                style={{ background: 'none', border: 'none', color: '#8aa0c4', fontSize: 20, cursor: 'pointer' }} aria-label="Retirer">×</button>
-            </div>
-          ) : (
-            <label style={{ display: 'block', padding: '22px 14px', borderRadius: 16, border: '2px dashed rgba(91,176,255,0.5)', textAlign: 'center', cursor: 'pointer',
-              background: 'rgba(91,176,255,0.06)', color: '#cfe2ff', fontWeight: 900, fontSize: 14 }}>
-              + Importer ton titre
-              <span style={{ display: 'block', color: C.textSoft, fontSize: 11, fontWeight: 600, marginTop: 4 }}>MP3, WAV, M4A</span>
-              <input type="file" accept="audio/*" style={{ display: 'none' }} onChange={e => { const f = e.target.files?.[0]; if (f) importerTitreExistant(f); e.target.value = ''; }} />
-            </label>
-          )}
-        </div>
-      )}
-
-      {/* Délai : Standard (inclus) ou Express 48 h (option payée à l'envoi) */}
-      {!projetFinal && (
-      <div style={{ display: 'flex', gap: 10, marginBottom: 14 }}>
-        {[
-          { cle: 'standard', actif: !express, titre: 'STANDARD', ligne1: 'Inclus', ligne2: DELAI_NORMAL, couleur: '#5BB0FF' },
-          { cle: 'express', actif: express, titre: '⚡ EXPRESS', ligne1: prioritaire ? 'Actif (ton pack)' : 'En option', ligne2: DELAI_PRIORITE, couleur: C.gold },
-        ].map(o => (
-          <button key={o.cle} onClick={() => { if (!prioritaire) setExpressChoisi(o.cle === 'express'); }}
-            style={{ flex: 1, padding: '10px 12px', borderRadius: 16, cursor: prioritaire ? 'default' : 'pointer', textAlign: 'left',
-              border: '1.5px solid ' + (o.actif ? o.couleur : C.border),
-              background: o.actif ? (o.cle === 'express' ? 'linear-gradient(160deg,#6a5413,#2d2306)' : 'linear-gradient(160deg,#1d4a8f,#0d2a5a)') : 'rgba(8,20,45,0.45)',
-              boxShadow: o.actif ? `0 0 0 2px ${o.couleur}33, 0 8px 18px rgba(0,0,0,0.3)` : 'none', opacity: o.actif ? 1 : 0.8 }}>
-            <span style={{ display: 'block', color: o.couleur, fontWeight: 900, fontSize: 14, letterSpacing: 1 }}>{o.titre}</span>
-            <span style={{ display: 'block', color: '#fff', fontWeight: 900, fontSize: 18, margin: '2px 0' }}>{o.ligne2}</span>
-            <span style={{ display: 'block', color: C.textSoft, fontSize: 11, fontWeight: 700 }}>{o.ligne1}</span>
-          </button>
-        ))}
-      </div>
-      )}
 
       {erreur && <p style={{ color: C.alert, fontSize: 13, margin: '0 0 12px', textAlign: 'center' }}>{erreur}</p>}
 
@@ -1257,26 +1213,97 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
       ) : (
         <button disabled={!pret} onClick={ouvrirEnvoi}
           style={{ ...bouton3D('#00D49A', '#009a70'), width: '100%', fontSize: 16, padding: '15px 18px', opacity: pret ? 1 : 0.4, cursor: pret ? 'pointer' : 'default' }}>
-          Envoyer au studio{mode === 'chanter' && prises.length ? ` · ${prises.length} prise${prises.length > 1 ? 's' : ''}` : ''}
+          Envoyer au studio{prises.length ? ` · ${prises.length} prise${prises.length > 1 ? 's' : ''}` : ''}
         </button>
       )}
 
-      {tarifsOuverts && <FeuilleTarifs prioriteJusqu={prioriteJusqu} onFermer={() => setTarifsOuverts(false)} />}
+      {tarifsOuverts && <FeuilleTarifs onFermer={() => setTarifsOuverts(false)} />}
       {envoiOuvert && (
-        <FeuilleEnvoi user={user} artistName={artistName} beat={mode === 'chanter' ? beat : null} prises={mode === 'chanter' ? prises : []}
-          service={serviceActuel} fichier={mode === 'existant' ? titreExistant?.file || null : null}
-          style={styleRequis ? styleFinal : ''} prioritaire={prioritaire} express={expressChoisi && !prioritaire}
+        <FeuilleEnvoi user={user} artistName={artistName} beat={beat} prises={prises}
+          style={styleRequis ? styleFinal : ''}
           onFermer={() => setEnvoiOuvert(false)}
           onFini={() => {
             prises.forEach(p => URL.revokeObjectURL(p.url));
-            if (mode === 'existant' && titreExistant) { URL.revokeObjectURL(titreExistant.url); setTitreExistant(null); }
-            else setPrises([]);
+            setPrises([]);
             setEnvoiOuvert(false);
-            setInfo(`Projet envoyé. Réponse du studio ${delai(express)}, tu seras notifié.`);
-            setExpressChoisi(false);
+            setInfo(`Projet envoyé ! Le studio te répond en ${DELAI_NORMAL}, tu seras notifié.`);
             setVue('projets');
           }} />
       )}
+    </div>
+  );
+}
+
+// Écran d'entrée du Studio : on crée son compte (ou on se connecte) AVANT d'enregistrer.
+// Google n'est pas proposé dans l'appli (Google bloque sa connexion dans une vue intégrée) :
+// là, la session de l'appli est déjà transmise au site.
+function ConnexionStudio({ artistName }: { artistName: string }) {
+  const dansAppli = typeof navigator !== 'undefined' && /DonielZikApp/i.test(navigator.userAgent);
+  const [modeCompte, setModeCompte] = useState<'creer' | 'connexion'>('creer');
+  const [nom, setNom] = useState(artistName || '');
+  const [email, setEmail] = useState('');
+  const [mdp, setMdp] = useState('');
+  const [attente, setAttente] = useState(false);
+  const [erreur, setErreur] = useState('');
+
+  const valider = async () => {
+    setErreur('');
+    const em = email.trim().toLowerCase();
+    if (!em || mdp.length < 6) { setErreur('Email et mot de passe (6 caractères minimum).'); return; }
+    if (modeCompte === 'creer' && !nom.trim()) { setErreur('Indique ton nom d\'artiste.'); return; }
+    setAttente(true);
+    try {
+      if (modeCompte === 'creer') {
+        const r = await createUserWithEmailAndPassword(auth, em, mdp);
+        await updateProfile(r.user, { displayName: nom.trim() }).catch(() => {});
+      } else {
+        await signInWithEmailAndPassword(auth, em, mdp);
+      }
+    } catch (e: any) {
+      setErreur(e?.code === 'auth/email-already-in-use' ? 'Cet email a déjà un compte : choisis « J\'ai un compte ».'
+        : modeCompte === 'connexion' ? 'Email ou mot de passe incorrect.' : 'Création impossible, réessaie.');
+    }
+    setAttente(false);
+  };
+  const google = async () => {
+    setErreur('');
+    try { await signInWithPopup(auth, new GoogleAuthProvider()); }
+    catch { setErreur('Connexion Google impossible ici. Utilise ton email.'); }
+  };
+  const onglet = (actif: boolean): CSSProperties => ({
+    flex: 1, padding: '10px 0', borderRadius: 11, border: 'none', cursor: 'pointer', fontWeight: 900, fontSize: 13,
+    background: actif ? 'linear-gradient(180deg,#3d9bff,#0a6be0)' : 'transparent', color: actif ? '#fff' : C.textSoft,
+    boxShadow: actif ? '0 3px 0 #0040a0, inset 0 1px 0 rgba(255,255,255,0.3)' : 'none',
+  });
+
+  return (
+    <div className="dz-console" style={{ color: C.text }}>
+      <style>{cssConsole}</style>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '18px 0 14px' }}>
+        <div style={{ width: 74, height: 74, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
+          background: 'radial-gradient(circle at 35% 30%, #ff8fa0, #ff2d4d 52%, #a50f29)', boxShadow: '0 7px 0 #6d0818, 0 16px 30px rgba(0,0,0,0.5), inset 0 3px 0 rgba(255,255,255,0.35)' }}>
+          <span style={{ width: 24, height: 24, borderRadius: '50%', background: '#fff' }} />
+        </div>
+      </div>
+      <p style={{ textAlign: 'center', margin: '0 0 4px', fontWeight: 900, fontSize: 22, color: '#fff' }}>Studio Doniel Zik</p>
+      <p style={{ textAlign: 'center', margin: '0 0 18px', color: C.textSoft, fontSize: 13 }}>Crée ton compte pour enregistrer. Tes projets y seront gardés.</p>
+      <div style={carte3D}>
+        {!dansAppli && <>
+          <button style={{ ...bouton3D('#ffffff', '#c9d6ea'), width: '100%', color: '#1a2340', marginBottom: 14 }} onClick={google}>Continuer avec Google</button>
+          <p style={{ textAlign: 'center', margin: '0 0 12px', color: C.textSoft, fontSize: 11, fontWeight: 800, letterSpacing: 1.5 }}>OU AVEC TON EMAIL</p>
+        </>}
+        <div style={{ display: 'flex', gap: 4, padding: 4, borderRadius: 14, marginBottom: 12, background: 'rgba(0,0,0,0.3)' }}>
+          <button style={onglet(modeCompte === 'creer')} onClick={() => setModeCompte('creer')}>Créer un compte</button>
+          <button style={onglet(modeCompte === 'connexion')} onClick={() => setModeCompte('connexion')}>J'ai un compte</button>
+        </div>
+        {modeCompte === 'creer' && <input style={champ} value={nom} onChange={e => setNom(e.target.value)} placeholder="Nom d'artiste" maxLength={60} />}
+        <input style={champ} type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="Email" autoComplete="email" />
+        <input style={champ} type="password" value={mdp} onChange={e => setMdp(e.target.value)} placeholder="Mot de passe" autoComplete={modeCompte === 'creer' ? 'new-password' : 'current-password'} />
+        {erreur && <p style={{ color: C.alert, fontSize: 13, margin: '0 0 10px' }}>{erreur}</p>}
+        <button style={{ ...bouton3D('#00D49A', '#009a70'), width: '100%', fontSize: 15, opacity: attente ? 0.6 : 1 }} disabled={attente} onClick={valider}>
+          {attente ? 'Un instant...' : modeCompte === 'creer' ? 'Créer mon compte' : 'Me connecter'}
+        </button>
+      </div>
     </div>
   );
 }
@@ -1301,46 +1328,29 @@ function Feuille({ titre, onFermer, children }: { titre: string, onFermer: () =>
   );
 }
 
-function FeuilleTarifs({ prioriteJusqu, onFermer }: { prioriteJusqu: number, onFermer: () => void }) {
-  const actif = prioriteJusqu > Date.now();
-  const ligne = (label: string, prix: number) => (
-    <div key={label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', marginBottom: 8, borderRadius: 14,
-      background: 'rgba(8,20,45,0.5)', border: '1px solid ' + C.border, boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.06)' }}>
-      <span style={{ fontWeight: 800, fontSize: 14 }}>{label}</span>
-      <span style={{ color: C.gold, fontWeight: 900, fontSize: 14 }}>{prix ? fcfa(prix) : 'Inclus'}</span>
-    </div>
-  );
-  const titreSection = (t: string) => <p style={{ margin: '16px 0 8px', color: C.textSoft, fontSize: 11, fontWeight: 900, letterSpacing: 1.5 }}>{t}</p>;
+function FeuilleTarifs({ onFermer }: { onFermer: () => void }) {
   return (
     <Feuille titre="Tarifs" onFermer={onFermer}>
-      {titreSection('CHANTER')}
-      {ligne(SERVICES_STUDIO.production.label, SERVICES_STUDIO.production.fcfa)}
-      <p style={{ margin: '-2px 2px 10px', color: C.textSoft, fontSize: 11, lineHeight: 1.5 }}>Voix témoin → 2 propositions (démo voix IA + instru avec chœurs) → tu paies → tu poses ta voix finale.</p>
-      {ligne(SERVICES_STUDIO.beat.label, SERVICES_STUDIO.beat.fcfa)}
-
-      {titreSection('TITRE EXISTANT')}
-      {ligne(SERVICES_STUDIO.remaster.label, SERVICES_STUDIO.remaster.fcfa)}
-      {ligne(SERVICES_STUDIO.remix.label, SERVICES_STUDIO.remix.fcfa)}
-
-      {titreSection('DÉLAI')}
-      {ligne(`Standard · ${DELAI_NORMAL}`, 0)}
-      {ligne(`⚡ ${OPTION_EXPRESS.label}`, OPTION_EXPRESS.fcfa)}
-      <p style={{ margin: '-2px 2px 10px', color: C.textSoft, fontSize: 11, lineHeight: 1.5 }}>
-        L'Express se choisit au moment d'envoyer ton projet, pour ce projet uniquement.{actif ? ` Ton Pack Priorité est actif jusqu'au ${new Date(prioriteJusqu).toLocaleDateString('fr-FR')}.` : ''}
-      </p>
+      {FORMULES_STUDIO.map(k => (
+        <div key={k} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '12px 14px', marginBottom: 8, borderRadius: 14,
+          background: 'rgba(8,20,45,0.5)', border: '1px solid ' + C.border, boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.06)' }}>
+          <span style={{ fontWeight: 800, fontSize: 14 }}>{SERVICES_STUDIO[k].label}</span>
+          <span style={{ color: C.gold, fontWeight: 900, fontSize: 14, whiteSpace: 'nowrap' }}>{fcfa(SERVICES_STUDIO[k].fcfa)}</span>
+        </div>
+      ))}
       <p style={{ color: C.textSoft, fontSize: 12, lineHeight: 1.6, margin: '12px 0 0' }}>
-        Tu écoutes avant de payer (avec la signature Doniel Zik). Après paiement, tu reçois les fichiers propres. Le titre final t'appartient.
+        Même tarif en ligne ou au studio. Tu écoutes avant de payer. Paiement par Mobile Money au {NUMERO_STUDIO}. Le titre t'appartient.
       </p>
     </Feuille>
   );
 }
 
-function FeuilleEnvoi({ user, artistName, beat, prises, service, fichier, style, prioritaire, express, onFermer, onFini }: {
-  user: any, artistName: string, beat: { file: File } | null, prises: Prise[],
-  service: ServiceStudio, fichier: File | null, style: string, prioritaire: boolean, express: boolean,
+function FeuilleEnvoi({ user, artistName, beat, prises, style, onFermer, onFini }: {
+  user: any, artistName: string, beat: { file: File } | null, prises: Prise[], style: string,
   onFermer: () => void, onFini: () => void,
 }) {
-  const [titre, setTitre] = useState(fichier ? fichier.name.replace(/\.[^.]+$/, '').slice(0, 80) : '');
+  const [titre, setTitre] = useState('');
+  const [formule, setFormule] = useState<ServiceStudio | ''>('');
   const [notes, setNotes] = useState('');
   const [accepte, setAccepte] = useState(false);
   const [modeCompte, setModeCompte] = useState<'creer' | 'connexion'>('creer');
@@ -1378,6 +1388,7 @@ function FeuilleEnvoi({ user, artistName, beat, prises, service, fichier, style,
   const envoyer = async () => {
     setErreur('');
     if (!titre.trim()) { setErreur('Donne un titre à ton morceau.'); return; }
+    if (!formule) { setErreur('Choisis ta formule.'); return; }
     if (!accepte) { setErreur('Accepte les conditions du Studio pour envoyer.'); return; }
     try {
       setEnvoi('Connexion...');
@@ -1385,45 +1396,39 @@ function FeuilleEnvoi({ user, artistName, beat, prises, service, fichier, style,
       const nomArtiste = artistName || u.displayName || nom.trim() || '';
       let beatUrl = '';
       if (beat) { setEnvoi('Envoi du beat...'); beatUrl = await envoyerAudio(beat.file, beat.file.name); }
-      let fichierUrl = '';
-      if (fichier) { setEnvoi('Envoi de ton titre...'); fichierUrl = await envoyerAudio(fichier, fichier.name); }
       const pistes: any[] = [];
       for (let i = 0; i < prises.length; i++) {
         const pr = prises[i];
         setEnvoi(`Envoi des voix ${i + 1}/${prises.length}...`);
         const nomF = `${(nomArtiste || 'artiste').replace(/[^a-z0-9]+/gi, '_')}_${pr.type}_${i + 1}.${pr.ext}`;
         const url = await envoyerAudio(pr.blob, nomF);
-        pistes.push({ type: pr.type, url, secondes: pr.secondes, importe: !!pr.importe, nom: nomF });
+        pistes.push({ type: pr.type, url, secondes: pr.secondes, importe: !!pr.importe, nom: nomF, ...(pr.decalageMs ? { decalageMs: pr.decalageMs } : {}) });
+      }
+      // Écoute rapide : beat + voix mélangés en un seul fichier (pour l'admin)
+      let mixageUrl = '';
+      if (prises.length + (beat ? 1 : 0) >= 2) {
+        setEnvoi('Préparation de l\'écoute rapide...');
+        try {
+          const mix = await mixageRapide([
+            ...(beat ? [{ blob: beat.file as Blob, volume: 0.8 }] : []),
+            ...prises.map(pr => ({ blob: pr.blob, decalageMs: pr.decalageMs })),
+          ]);
+          mixageUrl = await envoyerAudio(mix, `${(nomArtiste || 'artiste').replace(/[^a-z0-9]+/gi, '_')}_ecoute_rapide.mp3`);
+        } catch { /* l'écoute rapide est un plus : les pistes séparées suffisent */ }
       }
       setEnvoi('Enregistrement du projet...');
       const maintenant = new Date().toISOString();
-      const refProjet = await addDoc(collection(db, 'studio_projets'), {
+      await addDoc(collection(db, 'studio_projets'), {
         uid: u.uid, email: (u.email || '').toLowerCase(), nomArtiste,
-        titre: titre.trim(), style: style.trim(), notes: notes.trim(), service,
-        beatUrl, pistes, ...(fichierUrl ? { fichierUrl } : {}),
-        // La priorité n'est valable que si le compte avait déjà un Pack Priorité actif
-        prioritaire: !!(prioritaire && user && u.uid === user.uid),
+        titre: titre.trim(), style: style.trim(), notes: notes.trim(), service: formule,
+        beatUrl, pistes, ...(mixageUrl ? { mixageUrl } : {}),
         conditionsStudio: { version: VERSION_CONDITIONS, accepteLe: maintenant },
         statut: 'envoye', createdAt: maintenant, majLe: maintenant,
       });
-      const detail = service === 'production' || service === 'beat'
-        ? `${pistes.length} piste${pistes.length > 1 ? 's' : ''}${beatUrl ? ', avec beat' : ', a cappella'}`
-        : libelleService(service);
-      const texte = `Studio${prioritaire ? ' ⚡ PRIORITÉ 48 h' : ''} — ${nomArtiste || 'Un utilisateur'} a envoyé « ${titre.trim()} » (${detail}${style ? ', ' + style : ''}).`;
+      const detail = `${libelleService(formule)}, ${pistes.length} piste${pistes.length > 1 ? 's' : ''}${beatUrl ? ', avec beat' : ', a cappella'}`;
+      const texte = `Studio — ${nomArtiste || 'Un utilisateur'} a envoyé « ${titre.trim()} » (${detail}${style ? ', ' + style : ''}).`;
       envoyerNotification({ to: ADMIN_EMAIL, type: 'studio_admin', text: texte, lien: '/admin?tab=studiovocal' });
       envoyerEmailNotif(ADMIN_EMAIL, 'Studio : nouveau projet', texte + '\n\nOuvre l\'admin Doniel Zik → onglet Studio vocal.');
-      // Option Express : paiement juste après l'envoi (le projet est déjà enregistré)
-      if (express) {
-        setEnvoi('Paiement de l\'option Express...');
-        try {
-          const r = await fetch('/api/studio-paiement', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ formule: 'express', projetId: refProjet.id, idToken: await u.getIdToken() }),
-          });
-          const d = await r.json();
-          if (d.ok && d.url) { window.location.href = d.url; return; }
-        } catch { /* le projet reste en Standard */ }
-      }
       setEnvoi('');
       onFini();
     } catch (e: any) {
@@ -1440,10 +1445,24 @@ function FeuilleEnvoi({ user, artistName, beat, prises, service, fichier, style,
   return (
     <Feuille titre="Envoyer au studio" onFermer={() => { if (!envoi) onFermer(); }}>
       <p style={{ margin: '0 0 14px', color: C.textSoft, fontSize: 12 }}>
-        {service === 'production' || service === 'beat'
-          ? `${prises.length} prise${prises.length > 1 ? 's' : ''}${beat ? ' + beat' : ' · a cappella'}`
-          : libelleService(service)}{style ? ' · ' + style : ''}{prioritaire || express ? ' · ⚡ 48 h' : ''}
+        {prises.length} prise{prises.length > 1 ? 's' : ''}{beat ? ' + beat' : ' · a cappella'}{style ? ' · ' + style : ''}
       </p>
+      <p style={{ margin: '0 0 8px', color: formule ? C.textSoft : C.gold, fontSize: 11, fontWeight: 900, letterSpacing: 1.5 }}>TA FORMULE</p>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8, marginBottom: 14 }}>
+        {FORMULES_TITRE.map(k => {
+          const actif = formule === k;
+          return (
+            <button key={k} onClick={() => { setFormule(k); setErreur(''); }}
+              style={{ textAlign: 'left', padding: '11px 12px', borderRadius: 14, cursor: 'pointer',
+                border: '1px solid ' + (actif ? '#5BB0FF' : 'rgba(120,170,255,0.2)'),
+                background: actif ? 'linear-gradient(160deg,#2a5db0,#173563)' : 'rgba(8,20,45,0.5)',
+                boxShadow: actif ? '0 0 0 2px rgba(91,176,255,0.35), 0 6px 14px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.2)' : 'none' }}>
+              <span style={{ display: 'block', color: '#fff', fontWeight: 900, fontSize: 13 }}>{SERVICES_STUDIO[k].label}</span>
+              <span style={{ display: 'block', color: C.textSoft, fontSize: 11, marginTop: 2 }}>{SERVICES_STUDIO[k].desc}</span>
+            </button>
+          );
+        })}
+      </div>
       <input style={champ} value={titre} onChange={e => setTitre(e.target.value)} placeholder="Titre du morceau *" maxLength={80} />
       <textarea style={{ ...champ, minHeight: 64, resize: 'vertical', fontFamily: 'inherit' }} value={notes} onChange={e => setNotes(e.target.value)}
         placeholder="Consignes (facultatif) : tempo, ambiance, références..." maxLength={1500} />
@@ -1467,20 +1486,12 @@ function FeuilleEnvoi({ user, artistName, beat, prises, service, fichier, style,
         <span>J'accepte les <a href="/conditions-studio" target="_blank" rel="noopener noreferrer" style={{ color: '#5BB0FF', fontWeight: 800 }}>conditions du Studio</a></span>
       </label>
 
-      {express && (
-        <div style={{ marginTop: 14, padding: '12px 14px', borderRadius: 14, background: 'linear-gradient(150deg,#6a5413,#2d2306)', border: '1px solid rgba(245,200,76,0.5)' }}>
-          <p style={{ margin: 0, display: 'flex', justifyContent: 'space-between', fontWeight: 900, fontSize: 14, color: '#ffe7a3' }}>
-            <span>⚡ {OPTION_EXPRESS.label}</span><span style={{ color: C.gold }}>{fcfa(OPTION_EXPRESS.fcfa)}</span>
-          </p>
-          <p style={{ margin: '4px 0 0', color: '#f3e2b0', fontSize: 11, lineHeight: 1.5 }}>Réglée maintenant, juste après l'envoi. Le studio te répond sous {DELAI_PRIORITE} pour ce projet.</p>
-        </div>
-      )}
       {erreur && <p style={{ color: C.alert, fontSize: 13, margin: '12px 0 0' }}>{erreur}</p>}
       <button style={{ ...bouton3D('#00D49A', '#009a70'), width: '100%', marginTop: 16, fontSize: 15, opacity: envoi || !accepte ? 0.6 : 1 }} disabled={!!envoi} onClick={envoyer}>
-        {envoi || (express ? 'Envoyer et payer l\'Express' : 'Envoyer')}
+        {envoi || 'Envoyer'}
       </button>
       <p style={{ margin: '10px 0 0', color: C.textSoft, fontSize: 11, textAlign: 'center' }}>
-        Réponse {delai(prioritaire || express)}. Tu écoutes avant de payer ton titre.
+        Réponse en {DELAI_NORMAL}. Tu écoutes avant de payer, par Mobile Money.
       </p>
     </Feuille>
   );
@@ -1494,11 +1505,14 @@ export function StudioVocalArtiste({ user, artistName }: { user: any, artistName
 // Page /studio-vocal : la console, pour tout le monde (connecté ou non)
 export function StudioVocalPresentation() {
   const [user, setUser] = useState<any>(auth.currentUser);
-  useEffect(() => auth.onAuthStateChanged(u => setUser(u)), []);
+  // Attendre que Firebase ait retrouvé la session avant d'afficher l'écran de connexion
+  const [verifie, setVerifie] = useState(!!auth.currentUser);
+  useEffect(() => auth.onAuthStateChanged(u => { setUser(u); setVerifie(true); }), []);
   return (
     <div style={{ minHeight: '100vh', background: `radial-gradient(circle at 50% -10%, #2a5db0 0%, ${C.bgDeep} 55%)`, color: C.text, fontFamily: "'DM Sans',sans-serif", padding: '18px 14px 110px', textAlign: 'left' }}>
       <div style={{ maxWidth: 520, margin: '0 auto' }}>
-        <StudioConsole user={user} artistName={user?.displayName || ''} pleinePage />
+        {verifie ? <StudioConsole user={user} artistName={user?.displayName || ''} pleinePage />
+          : <p style={{ textAlign: 'center', color: C.textSoft, marginTop: 60 }}>Chargement du Studio...</p>}
       </div>
       <NavBas />
     </div>
@@ -1511,9 +1525,9 @@ export function StudioVocalPresentation() {
 export function ConditionsStudioPage() {
   const sections: [string, string[]][] = [
     ['1. Le service', [
-      'Production complète : tu enregistres une voix témoin, l\'équipe crée ton instru et tes chœurs et te fait des propositions. Après paiement, tu reçois l\'instru, tu enregistres ta voix finale, et l\'équipe réalise l\'arrangement final.',
-      'Sur ton beat, remastering, remixage : l\'équipe prépare ton titre, tu l\'écoutes, puis tu paies pour le télécharger.',
-      'Le Studio s\'utilise sur doniel.art et dans l\'application Doniel Zik.',
+      'Tu enregistres ta voix dans le Studio, a cappella ou sur ton beat, et tu choisis ta formule pour ce titre : maquette, semi-fini ou fini.',
+      'L\'équipe réalise l\'arrangement. Tu écoutes un aperçu, puis tu paies pour télécharger ton titre.',
+      'Le Studio s\'utilise sur doniel.art, dans l\'application Doniel Zik et dans nos locaux.',
     ]],
     ['2. Ta voix et tes paroles', [
       'Tu garantis que les voix envoyées sont les tiennes, ou celles de personnes qui t\'ont donné leur accord.',
@@ -1532,12 +1546,12 @@ export function ConditionsStudioPage() {
       'Avant paiement, tout ce que tu écoutes porte la signature sonore Doniel Zik. Après paiement, tu reçois les fichiers sans signature.',
     ]],
     ['6. Délais', [
-      'Standard (inclus) : réponse du studio en 7 à 10 jours. Option Express (payée à l\'envoi du projet) : réponse sous 48 h à chaque étape de ce projet.',
+      'Le studio te répond en 7 à 10 jours. Tu es notifié à chaque étape.',
       'Ces délais sont indicatifs et peuvent être dépassés en cas de force majeure (panne, coupure, événement imprévu).',
-      'L\'option Express vaut pour un seul projet. Elle n\'est pas remboursable une fois le travail commencé.',
     ]],
     ['7. Paiement', [
-      'Les prix sont ceux affichés au moment du paiement (et dans « Tarifs »). Le paiement se fait en ligne, à l\'unité, après écoute.',
+      'Les prix sont ceux affichés dans « Tarifs », les mêmes en ligne et au studio.',
+      'Le paiement se fait par Mobile Money, après écoute de l\'aperçu. Envoie ta preuve de paiement sur WhatsApp avec la référence de ton projet : ton titre est débloqué dès réception.',
       'Une fois le titre final livré, le paiement n\'est pas remboursable.',
     ]],
     ['8. Contenus refusés', [

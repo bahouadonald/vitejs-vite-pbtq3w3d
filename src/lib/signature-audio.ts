@@ -58,8 +58,21 @@ function versMp3(tampon: AudioBuffer): Blob {
 }
 
 // Renvoie une copie MP3 du fichier avec la signature sonore posée dessus
-export async function avecSignature(fichier: Blob, signatureUrl?: string): Promise<Blob> {
-  const musique = await decoder(await fichier.arrayBuffer());
+// extrait : ne garder qu'un morceau du titre (début et durée en secondes), avec fondus
+export async function avecSignature(fichier: Blob, signatureUrl?: string, extrait?: { debut: number, duree: number }): Promise<Blob> {
+  let musique = await decoder(await fichier.arrayBuffer());
+  if (extrait && extrait.duree > 0) {
+    const debut = Math.max(0, Math.min(extrait.debut, Math.max(0, musique.duration - 5)));
+    const duree = Math.min(extrait.duree, musique.duration - debut);
+    const offE = new OfflineAudioContext(2, Math.ceil(duree * TAUX), TAUX);
+    const srcE = offE.createBufferSource(); srcE.buffer = musique;
+    const fondu = offE.createGain();
+    fondu.gain.setValueAtTime(0, 0); fondu.gain.linearRampToValueAtTime(1, 1);
+    fondu.gain.setValueAtTime(1, Math.max(1, duree - 2)); fondu.gain.linearRampToValueAtTime(0, duree);
+    srcE.connect(fondu).connect(offE.destination);
+    srcE.start(0, debut, duree);
+    musique = await offE.startRendering();
+  }
   let signature: AudioBuffer;
   try {
     signature = signatureUrl ? await decoder(await (await fetch(signatureUrl)).arrayBuffer()) : await signatureParDefaut();
@@ -87,4 +100,27 @@ export async function avecSignature(fichier: Blob, signatureUrl?: string): Promi
   }
   const rendu = await off.startRendering();
   return versMp3(rendu);
+}
+
+// ÉCOUTE RAPIDE — mélange le beat et toutes les voix dans un seul MP3, pour
+// que l'admin juge la prestation en un clic. Chaque voix est avancée de son
+// décalage (retard du casque et du micro) pour tomber pile sur le beat.
+export async function mixageRapide(pistes: { blob: Blob, decalageMs?: number, volume?: number }[]): Promise<Blob> {
+  const tampons = await Promise.all(pistes.map(async p => ({
+    buf: await decoder(await p.blob.arrayBuffer()),
+    saut: Math.max(0, (p.decalageMs || 0) / 1000),
+    volume: p.volume ?? 1,
+  })));
+  const duree = Math.max(...tampons.map(t => Math.max(0.1, t.buf.duration - t.saut)));
+  const off = new OfflineAudioContext(2, Math.ceil(duree * TAUX), TAUX);
+  const total = off.createGain();
+  total.gain.value = tampons.length > 2 ? 0.8 : 0.95;
+  total.connect(off.destination);
+  tampons.forEach(t => {
+    const src = off.createBufferSource(); src.buffer = t.buf;
+    const g = off.createGain(); g.gain.value = t.volume;
+    src.connect(g).connect(total);
+    src.start(0, Math.min(t.saut, Math.max(0, t.buf.duration - 0.05)));
+  });
+  return versMp3(await off.startRendering());
 }
