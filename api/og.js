@@ -108,9 +108,33 @@ export default async function handler(req, res) {
             : `Écoutez et téléchargez "${label}" sur Doniel Zik.`;
           if (cover) image = imageLegere(cover);
           if (label) {
-            corps = `<h1>${label.replace(/</g, '&lt;')}</h1>${artist ? `<p>${artist.replace(/</g, '&lt;')}</p>` : ''}`;
+            const e3 = (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            // Liens vers la page de l'artiste et ses autres titres : Google suit ces liens
+            const email = f.artistEmail?.stringValue || '';
+            let lienArtiste = '', autres = [];
+            if (email) {
+              try {
+                const [ra, rt] = await Promise.all([
+                  fetch(`${baseUrl}:runQuery?key=${KEY}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ structuredQuery: { from: [{ collectionId: 'artists' }], where: { fieldFilter: { field: { fieldPath: 'email' }, op: 'EQUAL', value: { stringValue: email } } }, limit: 1 } }) }).then(r => r.json()),
+                  fetch(`${baseUrl}:runQuery?key=${KEY}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ structuredQuery: { from: [{ collectionId: 'decouvrir' }], where: { fieldFilter: { field: { fieldPath: 'artistEmail' }, op: 'EQUAL', value: { stringValue: email } } }, limit: 50 } }) }).then(r => r.json()),
+                ]);
+                const da = (Array.isArray(ra) ? ra.find(x => x.document) : null)?.document;
+                if (da) lienArtiste = `https://doniel.art/artiste-bio/${da.fields?.slug?.stringValue || (da.name || '').split('/').pop()}`;
+                autres = (Array.isArray(rt) ? rt.filter(x => x.document) : []).map(x => x.document.fields || {})
+                  .filter(t => !t.masque?.booleanValue && t.publicLinkId?.stringValue && t.publicLinkId.stringValue !== id)
+                  .map(t => ({ label: t.label?.stringValue || '', id: t.publicLinkId.stringValue })).filter(t => t.label);
+              } catch (e) { /* les liens sont un plus */ }
+            }
+            corps = `<h1>${e3(label)}</h1>`
+              + (artist ? `<p>Un titre de ${lienArtiste ? `<a href="${e3(lienArtiste)}">${e3(artist)}</a>` : e3(artist)}, disponible sur Doniel Zik.</p>` : '')
+              + `<p>${e3(description)}</p>`
+              + (lienArtiste ? `<p><a href="${e3(lienArtiste)}">Découvrir ${e3(artist || "l'artiste")} : biographie et tous ses titres</a></p>` : '')
+              + (autres.length ? `<h2>Autres titres${artist ? ' de ' + e3(artist) : ''}</h2><ul>${autres.slice(0, 20).map(t => `<li><a href="https://doniel.art/ecoute/${e3(t.id)}">${e3(t.label)}</a></li>`).join('')}</ul>` : '')
+              + `<p><a href="https://doniel.art/decouvrir">Découvrir d'autres artistes sur Doniel Zik</a></p>`;
             jsonLd = { '@context': 'https://schema.org', '@type': 'MusicRecording', name: label, url: urlFinale, image,
-              ...(artist ? { byArtist: { '@type': 'MusicGroup', name: artist } } : {}) };
+              ...(artist ? { byArtist: { '@type': 'MusicGroup', name: artist, ...(lienArtiste ? { url: lienArtiste } : {}) } } : {}) };
           }
         }
       }
