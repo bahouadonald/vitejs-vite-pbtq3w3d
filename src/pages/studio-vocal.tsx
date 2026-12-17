@@ -264,6 +264,8 @@ export function CarteProjetArtiste({ p, onChanter }: { p: any, onChanter?: (p: a
         </div>
       )}
 
+      <MesEnregistrements p={p} />
+
       {!['propositions_dispo', 'extrait_dispo', 'annule'].includes(p.statut) && (
         <a href={lienWhatsApp(`Bonjour Doniel Zik, au sujet de mon projet « ${p.titre || 'Sans titre'} » (réf. ${refProjet(p.id)}) : `)}
           target="_blank" rel="noopener noreferrer" style={{ display: 'inline-block', marginTop: 12, color: '#7fe3b0', fontSize: 12, fontWeight: 800, textDecoration: 'none' }}>
@@ -271,6 +273,40 @@ export function CarteProjetArtiste({ p, onChanter }: { p: any, onChanter?: (p: a
         </a>
       )}
       {erreur && <p style={{ margin: '10px 0 0', color: C.alert, fontSize: 13 }}>{erreur}</p>}
+    </div>
+  );
+}
+
+// Ce que l'artiste a envoyé : écoute rapide (beat + voix) et chaque piste séparée
+function MesEnregistrements({ p }: { p: any }) {
+  const [ouvert, setOuvert] = useState(false);
+  const pistes: any[] = [...(p.pistes || []), ...(p.pistesFinales || []).map((x: any) => ({ ...x, finale: true }))];
+  if (!pistes.length && !p.mixageUrl && !p.beatUrl) return null;
+  return (
+    <div style={{ marginTop: 12 }}>
+      <button onClick={() => setOuvert(o => !o)} style={{ ...boutonDiscret, width: '100%', fontSize: 13, textAlign: 'left', display: 'flex', justifyContent: 'space-between' }}>
+        <span>🎧 Mes enregistrements ({pistes.length})</span><span>{ouvert ? '▲' : '▼'}</span>
+      </button>
+      {ouvert && (
+        <div style={{ marginTop: 10, padding: 12, borderRadius: 14, background: 'rgba(8,20,45,0.45)', border: '1px solid ' + C.border }}>
+          {p.mixageUrl && <>
+            <p style={{ margin: '0 0 4px', color: '#bff5e3', fontSize: 11, fontWeight: 900, letterSpacing: 1 }}>TOUT ENSEMBLE</p>
+            <audio src={p.mixageUrl} controls preload="none" style={{ width: '100%', marginBottom: 10 }} />
+          </>}
+          {p.beatUrl && <>
+            <p style={{ margin: '0 0 4px', color: C.gold, fontSize: 11, fontWeight: 900, letterSpacing: 1 }}>BEAT</p>
+            <audio src={p.beatUrl} controls preload="none" style={{ width: '100%', marginBottom: 10 }} />
+          </>}
+          {pistes.map((pi, i) => (
+            <Fragment key={i}>
+              <p style={{ margin: '0 0 4px', color: couleurPiste(pi.type), fontSize: 11, fontWeight: 900, letterSpacing: 1 }}>
+                {(pi.finale ? 'VOIX FINALE · ' : '') + labelPiste(pi.type).toUpperCase()}{pi.secondes ? ' · ' + duree(pi.secondes) : ''}
+              </p>
+              <audio src={pi.url} controls preload="none" style={{ width: '100%', marginBottom: 10 }} />
+            </Fragment>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -1158,10 +1194,10 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
         })}
       </div>
 
-      {(prises.length + (beat ? 1 : 0)) >= 2 && !enregistre && (
+      {prises.length >= 1 && !enregistre && (
         <button onClick={toutEcouter}
-          style={{ ...boutonDiscret, width: '100%', marginBottom: 14, fontSize: 13, color: lecture === 'tout' ? '#00D49A' : C.text, borderColor: lecture === 'tout' ? '#00D49A' : C.border }}>
-          {lecture === 'tout' ? '❚❚ Arrêter l\'écoute' : '▶ Tout écouter ensemble'}
+          style={{ ...bouton3D(lecture === 'tout' ? '#ff8a3d' : '#00D49A', lecture === 'tout' ? '#b3540f' : '#009a70'), width: '100%', marginBottom: 14, fontSize: 15 }}>
+          {lecture === 'tout' ? '❚❚ Arrêter l\'écoute' : `▶ Réécouter ${prises.length + (beat ? 1 : 0) > 1 ? 'tout' : 'ma prise'}`}
         </button>
       )}
       {preparation && <p style={{ margin: '0 0 10px', textAlign: 'center', color: C.gold, fontSize: 12, fontWeight: 800 }}>Préparation du retour casque...</p>}
