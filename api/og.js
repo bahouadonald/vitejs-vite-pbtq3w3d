@@ -22,7 +22,9 @@ export default async function handler(req, res) {
 
     let titre = 'Doniel Zik';
     let description = "L'écosystème des créateurs africains. Musique, cinéma, humour, publicité.";
-    let image = 'https://doniel.art/icons/icon-512x512.png';
+    let image = 'https://doniel.art/og-doniel-zik.jpg';
+    // WhatsApp n'affiche pas les images trop lourdes : on demande à Cloudinary une version légère (JPG, 800 px max)
+    const imageLegere = (u) => /res\.cloudinary\.com\/[^/]+\/image\/upload\//.test(u) ? u.replace('/image/upload/', '/image/upload/c_limit,w_800,h_800,q_auto:good,f_jpg/') : u;
     // Contenu lisible par Google (page profil artiste) : bio complète + titres
     let corps = '';
     let jsonLd = null;
@@ -55,7 +57,7 @@ export default async function handler(req, res) {
           const cover = f.bioPhotoUrl?.stringValue || f.coverUrl?.stringValue || '';
           if (nom) titre = `${nom} | Doniel Zik`;
           if (bioTexte) description = bioTexte.split('\n').find(p => p.trim())?.slice(0, 200) || description;
-          if (cover) image = cover;
+          if (cover) image = imageLegere(cover);
           // Titres publiés de l'artiste
           const email = f.email?.stringValue || '';
           let titres = [];
@@ -86,7 +88,7 @@ export default async function handler(req, res) {
           if (label) description = artist
             ? `Écoutez et téléchargez "${label}" de ${artist} sur Doniel Zik.`
             : `Écoutez et téléchargez "${label}" sur Doniel Zik.`;
-          if (cover) image = cover;
+          if (cover) image = imageLegere(cover);
           if (label) {
             corps = `<h1>${label.replace(/</g, '&lt;')}</h1>${artist ? `<p>${artist.replace(/</g, '&lt;')}</p>` : ''}`;
             jsonLd = { '@context': 'https://schema.org', '@type': 'MusicRecording', name: label, url: urlFinale, image,
@@ -110,6 +112,8 @@ export default async function handler(req, res) {
 <meta property="og:title" content="${echapper(titre)}" />
 <meta property="og:description" content="${echapper(description)}" />
 <meta property="og:image" content="${echapper(image)}" />
+<meta property="og:image:secure_url" content="${echapper(image)}" />
+<meta property="og:image:alt" content="${echapper(titre)}" />
 <meta property="og:url" content="${echapper(urlFinale)}" />
 <meta property="og:type" content="${estArtiste ? 'profile' : 'music.song'}" />
 <meta property="og:site_name" content="Doniel Zik" />

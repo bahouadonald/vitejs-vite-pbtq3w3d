@@ -54,8 +54,10 @@ export default async function handler(req, res) {
         const slug = f.slug?.stringValue || '';
         const bioTexte = f.bioTexte?.stringValue || '';
         // Tous les profils artistes ayant une adresse (avec ou sans bio)
-        if (slug) {
-          urls.push({ loc: `https://doniel.art/artiste-bio/${slug}`, freq: bioTexte ? 'monthly' : 'weekly', priority: bioTexte ? '0.8' : '0.6' });
+        // Sans slug, la page artiste s'ouvre avec l'identifiant de la fiche
+        const id = slug || (doc.name || '').split('/').pop();
+        if (id) {
+          urls.push({ loc: `https://doniel.art/artiste-bio/${id}`, freq: bioTexte ? 'monthly' : 'weekly', priority: bioTexte ? '0.8' : '0.6' });
         }
       }
     }

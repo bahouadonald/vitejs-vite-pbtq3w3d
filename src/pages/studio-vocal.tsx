@@ -31,7 +31,7 @@ import { NavBas, BoutonProfil } from '../components/shared';
 
 // ── Formules (mêmes prix en ligne et en présentiel) ──
 export const SERVICES_STUDIO = {
-  maquette:  { label: 'Maquette',                  fcfa: 7000,   desc: 'Une première version de ton titre' },
+  maquette:  { label: 'Maquette',                  fcfa: 7500,   desc: 'Une première version de ton titre' },
   semi_fini: { label: 'Semi-fini',                 fcfa: 20000,  desc: 'Arrangement avancé de ton titre' },
   fini:      { label: 'Fini',                      fcfa: 40000,  desc: 'Arrangé, mixé et masterisé' },
   maxi:      { label: 'Maxi-single 3 titres fini', fcfa: 100000, desc: 'Trois titres finis' },
@@ -471,7 +471,8 @@ export function CarteProjetAdmin({ p }: { p: any }) {
     else await maj({ statut: 'livre', payeLe: maintenant, livreLe: maintenant, formule: 'hors_ligne', ...(montant ? { montant } : {}) });
   };
 
-  const telecharger = (url: string) => url.replace('/upload/', '/upload/fl_attachment/');
+  // Les voix enregistrées dans le navigateur arrivent en .webm/.m4a : Cloudinary les convertit en MP3 au téléchargement
+  const telecharger = (url: string) => url.replace('/upload/', '/upload/fl_attachment/').replace(/\.(webm|m4a|aac|ogg|weba)(\?.*)?$/i, '.mp3');
   const s = STATUTS_STUDIO[p.statut] || { label: p.statut, couleur: '#8098b8' };
   let rebours = '';
   if (p.prioritaire && ['envoye', 'en_production', 'voix_finale'].includes(p.statut)) {
