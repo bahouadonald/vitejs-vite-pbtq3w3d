@@ -54,10 +54,9 @@ export default async function handler(req, res) {
         if (estArtiste) {
           const nom = f.bioFormulaire?.mapValue?.fields?.nom?.stringValue || f.artistName?.stringValue || '';
           const bioTexte = f.bioTexte?.stringValue || '';
-          const cover = f.bioPhotoUrl?.stringValue || f.coverUrl?.stringValue || '';
+          let cover = f.bioPhotoUrl?.stringValue || f.coverUrl?.stringValue || '';
           if (nom) titre = `${nom} | Doniel Zik`;
           if (bioTexte) description = bioTexte.split('\n').find(p => p.trim())?.slice(0, 200) || description;
-          if (cover) image = imageLegere(cover);
           // Titres publiés de l'artiste
           const email = f.email?.stringValue || '';
           let titres = [];
@@ -69,11 +68,30 @@ export default async function handler(req, res) {
             const lr = await r3.json();
             titres = (Array.isArray(lr) ? lr.filter(x => x.document) : []).map(x => x.document.fields || {})
               .filter(t => !t.masque?.booleanValue && t.publicLinkId?.stringValue)
-              .map(t => ({ label: t.label?.stringValue || '', id: t.publicLinkId.stringValue }));
+              .map(t => ({ label: t.label?.stringValue || '', id: t.publicLinkId.stringValue, cover: t.coverUrl?.stringValue || '', categorie: t.categorie?.stringValue || '' }));
+          }
+          // Sans photo : la pochette d'un de ses titres
+          if (!cover) cover = titres.find(t => t.cover)?.cover || '';
+          if (cover) image = imageLegere(cover);
+          // Sans bio : bio automatique construite à partir de ses titres
+          let paragraphes = bioTexte ? bioTexte.split('\n').filter(p => p.trim()) : [];
+          if (!paragraphes.length) {
+            const n = nom || 'Cet artiste';
+            const noms = titres.map(t => t.label).filter(Boolean);
+            const cats = [...new Set(titres.map(t => t.categorie).filter(c => c && c !== 'autres'))].map(c => c.charAt(0).toUpperCase() + c.slice(1));
+            const cites = noms.slice(0, 3).map(x => `« ${x} »`);
+            const liste = cites.length > 1 ? cites.slice(0, -1).join(', ') + ' et ' + cites[cites.length - 1] : cites[0];
+            paragraphes = [
+              `${n} est artiste sur Doniel Zik, la plateforme qui rapproche les artistes de leur public.`,
+              noms.length === 1 ? `On lui doit le titre ${liste}.` : noms.length > 1 ? `Son répertoire sur Doniel Zik compte ${noms.length} titres, dont ${liste}.` : '',
+              cats.length ? `Univers musical : ${cats.join(', ')}.` : '',
+              `Écoutez et téléchargez la musique de ${n} sur Doniel Zik.`,
+            ].filter(Boolean);
+            description = paragraphes.slice(0, 2).join(' ').slice(0, 200);
           }
           const e2 = (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
           corps = `<h1>${e2(nom || 'Artiste')}</h1>`
-            + (bioTexte ? bioTexte.split('\n').filter(p => p.trim()).map(p => `<p>${e2(p)}</p>`).join('') : '')
+            + paragraphes.map(p => `<p>${e2(p)}</p>`).join('')
             + (titres.length ? `<h2>Titres de ${e2(nom)}</h2><ul>${titres.map(t => `<li><a href="https://doniel.art/ecoute/${e2(t.id)}">${e2(t.label)}</a></li>`).join('')}</ul>` : '');
           jsonLd = {
             '@context': 'https://schema.org', '@type': 'MusicGroup', name: nom || 'Artiste', url: urlFinale,

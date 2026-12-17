@@ -6519,6 +6519,22 @@ function PWAInstallBanner() {
 // PAGE BIO PUBLIQUE ARTISTE — accessible à tous, indexable par Google.
 // Pochette + bio pro + liste des titres publiés.
 // ─────────────────────────────────────────────
+// Bio automatique (artiste sans bio) : construite à partir de ses titres publiés.
+// L'artiste peut ensuite écrire sa propre bio, qui la remplace.
+function bioAutomatique(nom: string, titres: any[]): string[] {
+  const noms = titres.map((t: any) => t.label).filter(Boolean);
+  const maj = (x: string) => x.charAt(0).toUpperCase() + x.slice(1);
+  const cats = [...new Set(titres.map((t: any) => t.categorie).filter((c: any) => c && c !== 'autres'))].map((c: any) => maj(String(c)));
+  const cites = noms.slice(0, 3).map((n: string) => `« ${n} »`);
+  const liste = cites.length > 1 ? cites.slice(0, -1).join(', ') + ' et ' + cites[cites.length - 1] : cites[0];
+  return [
+    `${nom} est artiste sur Doniel Zik, la plateforme qui rapproche les artistes de leur public.`,
+    noms.length === 1 ? `On lui doit le titre ${liste}.` : noms.length > 1 ? `Son répertoire sur Doniel Zik compte ${noms.length} titres, dont ${liste}.` : '',
+    cats.length ? `Univers musical : ${cats.join(', ')}.` : '',
+    `Écoutez et téléchargez la musique de ${nom} sur Doniel Zik.`,
+  ].filter(Boolean);
+}
+
 function ArtisteBioPage() {
   const { slug } = useParams<{ slug: string }>();
   const [artiste, setArtiste] = useState<any>(null);
@@ -6552,7 +6568,7 @@ function ArtisteBioPage() {
     if (!artiste) return;
     const nom = artiste.bioFormulaire?.nom || artiste.artistName || artiste.name || 'Artiste';
     const resume = (artiste.bioTexte || '').split('\n').find((p: string) => p.trim())?.slice(0, 160)
-      || `${nom} sur Doniel Zik : écoute et télécharge ses titres.`;
+      || bioAutomatique(nom, titres).slice(0, 2).join(' ').slice(0, 160);
     const ancienTitre = document.title;
     document.title = `${nom} | Doniel Zik`;
     let meta = document.querySelector('meta[name="description"]') as HTMLMetaElement | null;
@@ -6565,7 +6581,7 @@ function ArtisteBioPage() {
     ld.text = JSON.stringify({
       '@context': 'https://schema.org', '@type': 'MusicGroup', name: nom,
       url: `https://doniel.art/artiste-bio/${slug}`,
-      image: artiste.bioPhotoUrl || artiste.coverUrl || undefined,
+      image: artiste.bioPhotoUrl || artiste.coverUrl || titres.find((t: any) => t.coverUrl)?.coverUrl || undefined,
       description: resume,
       genre: artiste.bioFormulaire?.genre || undefined,
       track: titres.slice(0, 20).map((t: any) => ({ '@type': 'MusicRecording', name: t.label, url: `https://doniel.art/ecoute/${t.publicLinkId}` })),
@@ -6576,6 +6592,8 @@ function ArtisteBioPage() {
   }, [artiste, titres, slug]);
 
   const BLEU = '#1a6bff';
+  // Sans photo : on prend la pochette d'un de ses titres
+  const photoArtiste = artiste ? (artiste.bioPhotoUrl || artiste.coverUrl || titres.find((t: any) => t.coverUrl)?.coverUrl || '') : '';
   if (statut === 'chargement') return (
     <div style={{ minHeight:'100vh', background:'#fff', display:'flex', alignItems:'center', justifyContent:'center' }}>
       <p style={{ color:'#8098b8' }}>Chargement...</p>
@@ -6607,8 +6625,8 @@ function ArtisteBioPage() {
             </p>
             <BoutonContacterArtiste fiche={artiste} nom={artiste.bioFormulaire?.nom || artiste.artistName || artiste.name} style={{ marginTop:14, padding:'9px 16px', fontSize:13 }} />
           </div>
-          {(artiste.bioPhotoUrl || artiste.coverUrl) ? (
-            <img src={optimImg(artiste.bioPhotoUrl || artiste.coverUrl,700)} alt={artiste.artistName || artiste.nom}
+          {photoArtiste ? (
+            <img src={optimImg(photoArtiste,700)} alt={artiste.bioFormulaire?.nom || artiste.artistName || artiste.nom}
               style={{ flex:'0 0 auto', width:260, height:260, objectFit:'cover', borderRadius:20, border:'1px solid #dce6f7', boxShadow:'0 8px 28px rgba(26,107,255,0.15)' }} />
           ) : (
             <div style={{ flex:'0 0 auto', width:260, height:260, borderRadius:20, background:'linear-gradient(135deg,#eaf1ff,#dce6f7)', display:'flex', alignItems:'center', justifyContent:'center' }}>
@@ -6633,7 +6651,11 @@ function ArtisteBioPage() {
             ))}
           </div>
         ) : (
-          <p style={{ color:'#8098b8', fontSize:13, marginBottom:32, fontStyle:'italic' }}>Cet artiste n'a pas encore publié sa bio.</p>
+          <div style={{ marginBottom:36, paddingLeft:18, borderLeft:`3px solid ${BLEU}` }}>
+            {bioAutomatique(artiste.bioFormulaire?.nom || artiste.artistName || artiste.name || 'Cet artiste', titres).map((p, i) => (
+              <p key={i} style={{ color:'#2a3550', fontSize:15, lineHeight:1.85, marginBottom:14 }}>{p}</p>
+            ))}
+          </div>
         )}
 
         {/* Titres publiés */}
