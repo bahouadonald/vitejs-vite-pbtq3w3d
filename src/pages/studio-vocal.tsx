@@ -26,7 +26,7 @@ import {
   C, S, ADMIN_EMAIL, envoyerNotification, envoyerEmailNotif,
   CLOUDINARY_CLOUD, CLOUDINARY_UPLOAD_PRESET,
 } from '../lib/utils';
-import { avecSignature, mixageRapide } from '../lib/signature-audio';
+import { avecSignature, mixageRapide, effetsVoix } from '../lib/signature-audio';
 import { NavBas, BoutonProfil } from '../components/shared';
 
 // ── Formules (mêmes prix en ligne et en présentiel) ──
@@ -133,7 +133,7 @@ const champ: CSSProperties = {
 };
 const etiquette: CSSProperties = { display: 'block', color: C.textSoft, fontSize: 12, fontWeight: 700, marginBottom: 6 };
 
-type Prise = { id: string, type: string, blob: Blob, url: string, ext: string, secondes: number, importe?: boolean, nomFichier?: string, decalageMs?: number };
+type Prise = { id: string, type: string, blob: Blob, url: string, ext: string, secondes: number, importe?: boolean, nomFichier?: string, decalageMs?: number, antiBruit?: boolean };
 function BadgeStatut({ statut, clair }: { statut: string, clair?: boolean }) {
   const s = STATUTS_STUDIO[statut] || { label: statut, couleur: '#8098b8' };
   return (
@@ -559,7 +559,7 @@ export function CarteProjetAdmin({ p }: { p: any }) {
       {p.mixageUrl && blocAudio('▶ Écoute rapide (beat + voix mélangés)', p.mixageUrl)}
       {p.fichierUrl && blocAudio(`Titre envoyé (${libelleService(p.service)})`, p.fichierUrl)}
       {p.beatUrl && blocAudio('Beat de l\'artiste', p.beatUrl)}
-      {(p.pistes || []).map((pi: any, i: number) => blocAudio(`${service === 'production' ? 'Voix témoin' : 'Voix'} ${i + 1} · ${labelPiste(pi.type)}${pi.secondes ? ' · ' + duree(pi.secondes) : ''}${pi.decalageMs ? ` · à avancer de ${pi.decalageMs} ms` : ''}`, pi.url))}
+      {(p.pistes || []).map((pi: any, i: number) => blocAudio(`${service === 'production' ? 'Voix témoin' : 'Voix'} ${i + 1} · ${labelPiste(pi.type)}${pi.secondes ? ' · ' + duree(pi.secondes) : ''}${pi.decalageMs ? ` · à avancer de ${pi.decalageMs} ms` : ''}${pi.antiBruit ? ' · ⚠ anti-bruit du téléphone resté actif' : ''}`, pi.url))}
 
       {(livrable?.propositions || []).map((pr: any, i: number) => (
         <div key={'pr' + i} style={{ border: '1px solid ' + (p.choix === i ? '#00a070' : '#dbe6f5'), borderRadius: 12, padding: 10, marginBottom: 8 }}>
@@ -630,24 +630,10 @@ export function CarteProjetAdmin({ p }: { p: any }) {
 // Cris), gros bouton rouge, « Envoyer au studio ». Le compte n'est demandé
 // qu'au moment de l'envoi. Tarifs et Projets s'ouvrent à part.
 // ═════════════════════════════════════════════
-// Retour voix : l'artiste s'entend dans ses écouteurs avec un peu de réverb et
-// un léger delay. Le fichier enregistré, lui, reste sec (sans effet).
-function reponseReverb(ctx: BaseAudioContext, sec = 1.6): AudioBuffer {
-  const n = Math.round(ctx.sampleRate * sec);
-  const b = ctx.createBuffer(2, n, ctx.sampleRate);
-  for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3); }
-  return b;
-}
+// Retour voix : l'artiste s'entend dans ses écouteurs avec réverb + delay
+// (voix de chant). Le fichier enregistré, lui, reste propre (sans effet).
 function brancherRetourVoix(ctx: AudioContext, source: AudioNode) {
-  const sec = ctx.createGain(); sec.gain.value = 0.85;
-  source.connect(sec).connect(ctx.destination);
-  const reverb = ctx.createConvolver(); reverb.buffer = reponseReverb(ctx);
-  const gReverb = ctx.createGain(); gReverb.gain.value = 0.22;
-  source.connect(reverb).connect(gReverb).connect(ctx.destination);
-  const delay = ctx.createDelay(1); delay.delayTime.value = 0.16;
-  const retour = ctx.createGain(); retour.gain.value = 0.18;
-  const gDelay = ctx.createGain(); gDelay.gain.value = 0.12;
-  source.connect(delay); delay.connect(retour).connect(delay); delay.connect(gDelay).connect(ctx.destination);
+  effetsVoix(ctx, source, ctx.destination, 0.95);
 }
 
 const PISTES_CONSOLE = [
@@ -725,6 +711,8 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
   const [styleAutre, setStyleAutre] = useState('');
   const [nbChoeurs, setNbChoeurs] = useState(1);
   const [retourVoix, setRetourVoix] = useState(false);
+  // Réécoute avec réverb + delay (voix de chant) — l'artiste peut couper pour entendre sa voix brute
+  const [effetsEcoute, setEffetsEcoute] = useState(true);
   const recRef = useRef<MediaRecorder | null>(null);
   const fluxRef = useRef<MediaStream | null>(null);
   const morceauxRef = useRef<Blob[]>([]);
@@ -808,13 +796,16 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
   // Joue plusieurs pistes ensemble, calées au même départ
   // sauts : secondes à sauter au début de chaque piste (une voix est avancée de son décalage)
   const AVANCE = 0.08;
-  const jouerEnsemble = (bufs: AudioBuffer[], quandFini?: () => void, sauts: number[] = []) => {
+  // effets : true pour une voix (réverb + delay à l'écoute), false pour le beat
+  const jouerEnsemble = (bufs: AudioBuffer[], quandFini?: () => void, sauts: number[] = [], effets: boolean[] = []) => {
     const ctx = contexteLecture();
     const depart = ctx.currentTime + AVANCE;
     let plusLongue: AudioBufferSourceNode | null = null, duree = 0;
     bufs.forEach((b, i) => {
       const saut = Math.min(sauts[i] || 0, Math.max(0, b.duration - 0.05));
-      const src = ctx.createBufferSource(); src.buffer = b; src.connect(ctx.destination); src.start(depart, saut);
+      const src = ctx.createBufferSource(); src.buffer = b;
+      if (effets[i] && effetsEcoute) effetsVoix(ctx, src, ctx.destination); else src.connect(ctx.destination);
+      src.start(depart, saut);
       sourcesRef.current.push(src);
       if (b.duration - saut > duree) { duree = b.duration - saut; plusLongue = src; }
     });
@@ -849,9 +840,22 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
     }
     try {
       const flux = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } as any,
+        // Voix chantée : on coupe TOUS les traitements « appel téléphonique » (anti-bruit,
+        // anti-écho, volume auto, filtre grave). Les anciens noms « goog… » servent aux
+        // navigateurs Android et à la vue web de l'appli, qui ignorent parfois les nouveaux.
+        audio: {
+          echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+          channelCount: 1, sampleRate: 48000,
+          googEchoCancellation: false, googNoiseSuppression: false, googAutoGainControl: false,
+          googHighpassFilter: false, googTypingNoiseDetection: false, googNoiseSuppression2: false, googEchoCancellation2: false,
+        } as any,
       });
       fluxRef.current = flux;
+      // Certains téléphones réactivent l'anti-bruit : on insiste, puis on note ce qui est vraiment actif
+      const pisteMicro = flux.getAudioTracks()[0];
+      try { await pisteMicro?.applyConstraints({ echoCancellation: false, noiseSuppression: false, autoGainControl: false } as any); } catch { /* pas supporté */ }
+      const reglagesMicro: any = pisteMicro?.getSettings?.() || {};
+      const antiBruit = reglagesMicro.noiseSuppression === true || reglagesMicro.echoCancellation === true || reglagesMicro.autoGainControl === true;
       historiqueRef.current = [];
       try {
         const Ctx = (window as any).AudioContext || (window as any).webkitAudioContext;
@@ -893,7 +897,7 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
         if (blob.size > 0) {
           const id = Math.random().toString(36).slice(2);
           const type = armeEnCoursRef.current;
-          setPrises(ps => [...ps, { id, type, blob, url: URL.createObjectURL(blob), ext: fmt.ext, secondes: sec, decalageMs, pics: [] }]);
+          setPrises(ps => [...ps, { id, type, blob, url: URL.createObjectURL(blob), ext: fmt.ext, secondes: sec, decalageMs, antiBruit, pics: [] }]);
           const pics = await formeOnde(blob);
           setPrises(ps => ps.map(p => p.id === id ? { ...p, pics } : p));
         }
@@ -932,7 +936,7 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
     setLecture(id);
     try {
       const buf = await tampon(id === 'beat' || id === 'titre' ? id + ':' + url : id, url);
-      jouerEnsemble([buf], () => setLecture(l => l === id ? '' : l));
+      jouerEnsemble([buf], () => setLecture(l => l === id ? '' : l), [], [id !== 'beat' && id !== 'titre']);
     } catch {
       // Secours : lecteur classique
       const a = lecteurRef.current; if (!a) { setLecture(''); return; }
@@ -949,7 +953,7 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
     try {
       const pistes = [...(beat ? [{ cle: 'beat:' + beat.url, url: beat.url, saut: 0 }] : []), ...prises.map(p => ({ cle: p.id, url: p.url, saut: (p.decalageMs || 0) / 1000 }))];
       const bufs = await Promise.all(pistes.map(p => tampon(p.cle, p.url)));
-      jouerEnsemble(bufs, () => setLecture(l => l === 'tout' ? '' : l), pistes.map(p => p.saut));
+      jouerEnsemble(bufs, () => setLecture(l => l === 'tout' ? '' : l), pistes.map(p => p.saut), pistes.map(p => !p.cle.startsWith('beat:')));
     } catch { setLecture(''); }
   };
 
@@ -1200,6 +1204,12 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
           {lecture === 'tout' ? '❚❚ Arrêter l\'écoute' : `▶ Réécouter ${prises.length + (beat ? 1 : 0) > 1 ? 'tout' : 'ma prise'}`}
         </button>
       )}
+      {prises.length >= 1 && !enregistre && (
+        <button onClick={() => { couperLecture(); setLecture(''); setEffetsEcoute(v => !v); }}
+          style={{ display: 'block', margin: '-6px auto 14px', background: 'none', border: 'none', cursor: 'pointer', color: effetsEcoute ? C.gold : '#7f97bf', fontSize: 12, fontWeight: 800 }}>
+          {effetsEcoute ? '✦ Écoute avec réverb + écho · toucher pour la voix brute' : 'Voix brute · toucher pour remettre réverb + écho'}
+        </button>
+      )}
       {preparation && <p style={{ margin: '0 0 10px', textAlign: 'center', color: C.gold, fontSize: 12, fontWeight: 800 }}>Préparation du retour casque...</p>}
 
       {/* Transport : importer · enregistrer · écouteurs */}
@@ -1225,7 +1235,7 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
 
         <button title="Retour voix (réverb dans tes écouteurs)" aria-label="Retour voix" disabled={enregistre}
           onClick={() => {
-            if (!retourVoix && !confirm('Retour voix : tu t\'entends dans tes écouteurs avec un peu de réverb, comme en studio. Ton enregistrement reste propre.\n\nÉcouteurs obligatoires pour cette option (sinon ça siffle). Activer ?')) return;
+            if (!retourVoix && !confirm('Retour voix : tu t\'entends dans tes écouteurs avec réverb et écho, comme en studio. Ton enregistrement reste propre.\n\nÉcouteurs obligatoires pour cette option (sinon ça siffle). Activer ?')) return;
             setRetourVoix(v => !v);
           }}
           style={{ width: 52, height: 52, borderRadius: '50%', border: 'none', cursor: enregistre ? 'default' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -1439,16 +1449,16 @@ function FeuilleEnvoi({ user, artistName, beat, prises, style, onFermer, onFini 
         setEnvoi(`Envoi des voix ${i + 1}/${prises.length}...`);
         const nomF = `${(nomArtiste || 'artiste').replace(/[^a-z0-9]+/gi, '_')}_${pr.type}_${i + 1}.${pr.ext}`;
         const url = await envoyerAudio(pr.blob, nomF);
-        pistes.push({ type: pr.type, url, secondes: pr.secondes, importe: !!pr.importe, nom: nomF, ...(pr.decalageMs ? { decalageMs: pr.decalageMs } : {}) });
+        pistes.push({ type: pr.type, url, secondes: pr.secondes, importe: !!pr.importe, nom: nomF, ...(pr.decalageMs ? { decalageMs: pr.decalageMs } : {}), ...(pr.antiBruit ? { antiBruit: true } : {}) });
       }
       // Écoute rapide : beat + voix mélangés en un seul fichier (pour l'admin)
       let mixageUrl = '';
-      if (prises.length + (beat ? 1 : 0) >= 2) {
+      if (prises.length >= 1) {
         setEnvoi('Préparation de l\'écoute rapide...');
         try {
           const mix = await mixageRapide([
             ...(beat ? [{ blob: beat.file as Blob, volume: 0.8 }] : []),
-            ...prises.map(pr => ({ blob: pr.blob, decalageMs: pr.decalageMs })),
+            ...prises.map(pr => ({ blob: pr.blob, decalageMs: pr.decalageMs, effets: true })),
           ]);
           mixageUrl = await envoyerAudio(mix, `${(nomArtiste || 'artiste').replace(/[^a-z0-9]+/gi, '_')}_ecoute_rapide.mp3`);
         } catch { /* l'écoute rapide est un plus : les pistes séparées suffisent */ }

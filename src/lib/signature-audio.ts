@@ -7,6 +7,42 @@
 import { Mp3Encoder } from '@breezystack/lamejs';
 
 const TAUX = 44100;
+
+// ─────────────────────────────────────────────
+// EFFETS VOIX — réverb + delay légers, « voix de chant » (pas voix sèche de
+// téléphone). Servent au retour casque, à la réécoute et à l'écoute rapide.
+// Les pistes séparées envoyées au studio restent propres (sans effet).
+// ─────────────────────────────────────────────
+const cacheReverb = new WeakMap<BaseAudioContext, AudioBuffer>();
+function reponseReverb(ctx: BaseAudioContext): AudioBuffer {
+  const deja = cacheReverb.get(ctx); if (deja) return deja;
+  const sec = 2.2, n = Math.round(ctx.sampleRate * sec);
+  const b = ctx.createBuffer(2, n, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) {
+    const d = b.getChannelData(c);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-4.2 * i / n);
+  }
+  cacheReverb.set(ctx, b);
+  return b;
+}
+export function effetsVoix(ctx: BaseAudioContext, source: AudioNode, sortie: AudioNode, volume = 1) {
+  // Voix directe
+  const direct = ctx.createGain(); direct.gain.value = 0.9 * volume;
+  source.connect(direct).connect(sortie);
+  // Réverb (petit pré-délai pour garder la voix nette, sans grave ni aigu agressif)
+  const preDelai = ctx.createDelay(0.2); preDelai.delayTime.value = 0.03;
+  const coupeBas = ctx.createBiquadFilter(); coupeBas.type = 'highpass'; coupeBas.frequency.value = 220;
+  const reverb = ctx.createConvolver(); reverb.buffer = reponseReverb(ctx);
+  const coupeHaut = ctx.createBiquadFilter(); coupeHaut.type = 'lowpass'; coupeHaut.frequency.value = 6500;
+  const gReverb = ctx.createGain(); gReverb.gain.value = 0.3 * volume;
+  source.connect(preDelai).connect(coupeBas).connect(reverb).connect(coupeHaut).connect(gReverb).connect(sortie);
+  // Delay (écho doux qui se répète 2-3 fois en s'éteignant)
+  const delay = ctx.createDelay(1.5); delay.delayTime.value = 0.3;
+  const retour = ctx.createGain(); retour.gain.value = 0.28;
+  const filtreDelay = ctx.createBiquadFilter(); filtreDelay.type = 'lowpass'; filtreDelay.frequency.value = 3800;
+  const gDelay = ctx.createGain(); gDelay.gain.value = 0.17 * volume;
+  source.connect(delay); delay.connect(filtreDelay); filtreDelay.connect(retour).connect(delay); filtreDelay.connect(gDelay).connect(sortie);
+}
 const INTERVALLE = 20; // secondes entre deux signatures
 
 function contexte(): AudioContext {
@@ -105,21 +141,23 @@ export async function avecSignature(fichier: Blob, signatureUrl?: string, extrai
 // ÉCOUTE RAPIDE — mélange le beat et toutes les voix dans un seul MP3, pour
 // que l'admin juge la prestation en un clic. Chaque voix est avancée de son
 // décalage (retard du casque et du micro) pour tomber pile sur le beat.
-export async function mixageRapide(pistes: { blob: Blob, decalageMs?: number, volume?: number }[]): Promise<Blob> {
+export async function mixageRapide(pistes: { blob: Blob, decalageMs?: number, volume?: number, effets?: boolean }[]): Promise<Blob> {
   const tampons = await Promise.all(pistes.map(async p => ({
     buf: await decoder(await p.blob.arrayBuffer()),
     saut: Math.max(0, (p.decalageMs || 0) / 1000),
     volume: p.volume ?? 1,
+    effets: !!p.effets,
   })));
-  const duree = Math.max(...tampons.map(t => Math.max(0.1, t.buf.duration - t.saut)));
+  // + 2 s pour laisser s'éteindre la réverb et l'écho
+  const duree = Math.max(...tampons.map(t => Math.max(0.1, t.buf.duration - t.saut))) + (tampons.some(t => t.effets) ? 2 : 0);
   const off = new OfflineAudioContext(2, Math.ceil(duree * TAUX), TAUX);
   const total = off.createGain();
   total.gain.value = tampons.length > 2 ? 0.8 : 0.95;
   total.connect(off.destination);
   tampons.forEach(t => {
     const src = off.createBufferSource(); src.buffer = t.buf;
-    const g = off.createGain(); g.gain.value = t.volume;
-    src.connect(g).connect(total);
+    if (t.effets) effetsVoix(off, src, total, t.volume);
+    else { const g = off.createGain(); g.gain.value = t.volume; src.connect(g).connect(total); }
     src.start(0, Math.min(t.saut, Math.max(0, t.buf.duration - 0.05)));
   });
   return versMp3(await off.startRendering());
