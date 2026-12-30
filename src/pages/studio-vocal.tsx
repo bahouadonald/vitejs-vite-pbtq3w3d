@@ -313,17 +313,18 @@ function MesEnregistrements({ p }: { p: any }) {
 
 // Paiement hors ligne : Mobile Money + message WhatsApp avec la référence du projet
 function BlocPaiement({ p }: { p: any }) {
-  const prix = (p.service && p.service in SERVICES_STUDIO) ? SERVICES_STUDIO[p.service as ServiceStudio].fcfa : 0;
+  // Les prix ne sont pas affichés : le montant est communiqué sur WhatsApp
   const ref = refProjet(p.id);
-  const message = `Bonjour Doniel Zik, je paie mon projet « ${p.titre || 'Sans titre'} » (réf. ${ref}${prix ? ', ' + fcfa(prix) : ''}). Voici ma preuve de paiement :`;
+  const message = `Bonjour Doniel Zik, je veux débloquer mon projet « ${p.titre || 'Sans titre'} » (réf. ${ref}, formule ${libelleService(p.service)}).`;
   return (
     <div style={{ marginTop: 6, padding: 14, borderRadius: 16, background: 'linear-gradient(160deg,rgba(0,212,154,0.16),rgba(8,20,45,0.6))',
       border: '1px solid rgba(0,212,154,0.4)', boxShadow: '0 8px 18px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.1)' }}>
-      <p style={{ margin: '0 0 4px', color: '#fff', fontWeight: 900, fontSize: 14 }}>Débloquer ton titre{prix ? ' · ' + fcfa(prix) : ''}</p>
+      <p style={{ margin: '0 0 4px', color: '#fff', fontWeight: 900, fontSize: 14 }}>Débloquer ton titre</p>
       <p style={{ margin: '0 0 12px', color: C.textSoft, fontSize: 12, lineHeight: 1.55 }}>
         Ton titre se télécharge ici, sur Doniel Zik. Aucun fichier n'est envoyé sur WhatsApp.<br />
-        1. Paie par Mobile Money au <b style={{ color: '#fff' }}>{NUMERO_STUDIO}</b><br />
-        2. Envoie ta preuve sur WhatsApp, réf. <b style={{ color: '#fff' }}>{ref}</b>
+        1. Écris-nous sur WhatsApp avec ta réf. <b style={{ color: '#fff' }}>{ref}</b> : on te donne le montant<br />
+        2. Paie par Mobile Money au <b style={{ color: '#fff' }}>{NUMERO_STUDIO}</b><br />
+        3. Envoie ta preuve de paiement sur WhatsApp
       </p>
       <a href={lienWhatsApp(message)} target="_blank" rel="noopener noreferrer"
         style={{ ...bouton3D('#25D366', '#128C4A'), display: 'block', textAlign: 'center', textDecoration: 'none' }}>Envoyer sur WhatsApp</a>
@@ -1058,7 +1059,7 @@ export function StudioConsole({ user, artistName, pleinePage }: { user: any, art
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, gap: 8, minHeight: 40 }}>
         <span style={{ fontWeight: 900, fontSize: 13, letterSpacing: 3, color: '#cfe2ff' }}>STUDIO</span>
         <div style={{ display: 'flex', gap: 8 }}>
-          <button style={{ ...boutonDiscret, padding: '7px 12px', fontSize: 12 }} onClick={() => setTarifsOuverts(true)}>Tarifs</button>
+          <button style={{ ...boutonDiscret, padding: '7px 12px', fontSize: 12 }} onClick={() => setTarifsOuverts(true)}>Formules</button>
           <button style={{ ...boutonDiscret, padding: '7px 12px', fontSize: 12, position: 'relative' }} onClick={() => setVue('projets')}>
             Projets
             {projets.length > 0 && <span style={{ marginLeft: 6, padding: '1px 7px', borderRadius: 99, background: C.blue, color: '#fff', fontSize: 11 }}>{projets.length}</span>}
@@ -1377,16 +1378,16 @@ function Feuille({ titre, onFermer, children }: { titre: string, onFermer: () =>
 
 function FeuilleTarifs({ onFermer }: { onFermer: () => void }) {
   return (
-    <Feuille titre="Tarifs" onFermer={onFermer}>
+    <Feuille titre="Nos formules" onFermer={onFermer}>
       {FORMULES_STUDIO.map(k => (
         <div key={k} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '12px 14px', marginBottom: 8, borderRadius: 14,
           background: 'rgba(8,20,45,0.5)', border: '1px solid ' + C.border, boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.06)' }}>
           <span style={{ fontWeight: 800, fontSize: 14 }}>{SERVICES_STUDIO[k].label}</span>
-          <span style={{ color: C.gold, fontWeight: 900, fontSize: 14, whiteSpace: 'nowrap' }}>{fcfa(SERVICES_STUDIO[k].fcfa)}</span>
+          <span style={{ color: C.textSoft, fontSize: 12, textAlign: 'right' }}>{SERVICES_STUDIO[k].desc}</span>
         </div>
       ))}
       <p style={{ color: C.textSoft, fontSize: 12, lineHeight: 1.6, margin: '12px 0 0' }}>
-        Même tarif en ligne ou au studio. Tu écoutes avant de payer. Paiement par Mobile Money au {NUMERO_STUDIO}. Le titre t'appartient.
+        En ligne ou au studio. Tu écoutes avant de payer. Pour les tarifs, écris-nous sur WhatsApp au {NUMERO_STUDIO}. Le titre t'appartient.
       </p>
     </Feuille>
   );
@@ -1597,7 +1598,7 @@ export function ConditionsStudioPage() {
       'Ces délais sont indicatifs et peuvent être dépassés en cas de force majeure (panne, coupure, événement imprévu).',
     ]],
     ['7. Paiement', [
-      'Les prix sont ceux affichés dans « Tarifs », les mêmes en ligne et au studio.',
+      'Les tarifs sont communiqués sur WhatsApp et sont les mêmes en ligne et au studio.',
       'Le paiement se fait par Mobile Money, après écoute de l\'aperçu. Envoie ta preuve de paiement sur WhatsApp avec la référence de ton projet : ton titre est débloqué dès réception.',
       'Une fois le titre final livré, le paiement n\'est pas remboursable.',
     ]],
