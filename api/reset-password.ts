@@ -29,44 +29,37 @@ if (!admin.apps.length) {
   }
 }
 
-// ── Générer un mot de passe temporaire lisible ──
-function genererMotDePasse(longueur = 10): string {
-  const chars = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
-  let mdp = '';
-  for (let i = 0; i < longueur; i++) {
-    mdp += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return mdp;
-}
-
+// ─────────────────────────────────────────────
+// MOT DE PASSE OUBLIÉ — on envoie un LIEN de réinitialisation.
+// Le mot de passe actuel n'est JAMAIS modifié ici : il ne change que lorsque
+// la personne choisit elle-même son nouveau mot de passe via le lien.
+// (Avant : un mot de passe temporaire était appliqué AVANT l'envoi du mail ;
+// si le mail ne partait pas, le compte devenait inaccessible.)
+// Expéditeur : le domaine doniel.art, vérifié chez Resend (comme /api/notify).
+// ─────────────────────────────────────────────
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return res.status(405).end();
 
   if (initError) return res.status(500).json({ error: 'CONFIG: ' + initError });
 
-  const { email } = req.body;
+  const { email } = req.body || {};
   if (!email) return res.status(400).json({ error: 'Email manquant' });
 
   const emailClean = String(email).trim().toLowerCase();
 
   try {
     // 1. Vérifier que le compte existe
-    let user;
     try {
-      user = await admin.auth().getUserByEmail(emailClean);
+      await admin.auth().getUserByEmail(emailClean);
     } catch (e) {
-      // Sécurité : on renvoie un succès même si l'email n'existe pas
-      // (pour ne pas révéler quels emails sont inscrits)
+      // Sécurité : succès même si l'email n'existe pas (on ne révèle pas qui est inscrit)
       return res.status(200).json({ ok: true });
     }
 
-    // 2. Générer un mot de passe temporaire
-    const tempPassword = genererMotDePasse(10);
+    // 2. Lien de réinitialisation Firebase (la personne choisit son nouveau mot de passe)
+    const lien = await admin.auth().generatePasswordResetLink(emailClean);
 
-    // 3. Appliquer ce mot de passe au compte
-    await admin.auth().updateUser(user.uid, { password: tempPassword });
-
-    // 4. Envoyer l'email via Resend
+    // 3. Envoi du mail
     const emailResp = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
@@ -74,26 +67,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        from: 'Doniel Zik <onboarding@resend.dev>',
+        from: 'Doniel Zik <notifications@doniel.art>',
         to: [emailClean],
-        subject: 'Votre mot de passe temporaire — Doniel Zik',
+        subject: 'Réinitialiser votre mot de passe — Doniel Zik',
         html: `
-          <div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;background:#0E2A52;color:#EAF2FF;border-radius:16px;">
-            <h1 style="color:#5BB0FF;font-size:22px;margin-bottom:8px;">Doniel Zik</h1>
-            <p style="font-size:15px;line-height:1.6;color:#A9BEDC;">Bonjour,</p>
-            <p style="font-size:15px;line-height:1.6;color:#A9BEDC;">
-              Vous avez demandé à réinitialiser votre mot de passe. Voici votre mot de passe temporaire :
+          <div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;background:#ffffff;color:#1a2340;border-radius:16px;border:1px solid #dce6f7;">
+            <h1 style="color:#1E6FD9;font-size:22px;margin:0 0 12px;">Doniel Zik</h1>
+            <p style="font-size:15px;line-height:1.6;">Bonjour,</p>
+            <p style="font-size:15px;line-height:1.6;">
+              Vous avez demandé à réinitialiser votre mot de passe. Touchez le bouton ci-dessous pour en choisir un nouveau.
             </p>
-            <div style="background:#143665;border-radius:12px;padding:18px;text-align:center;margin:20px 0;">
-              <span style="font-size:26px;font-weight:bold;letter-spacing:2px;color:#F5C84C;">${tempPassword}</span>
-            </div>
-            <p style="font-size:14px;line-height:1.6;color:#A9BEDC;">
-              Connectez-vous avec ce mot de passe, puis changez-le dans vos paramètres pour en choisir un nouveau.
+            <p style="text-align:center;margin:26px 0;">
+              <a href="${lien}" style="display:inline-block;background:#1E6FD9;color:#ffffff;text-decoration:none;font-weight:bold;font-size:16px;padding:14px 26px;border-radius:12px;">Choisir un nouveau mot de passe</a>
             </p>
-            <p style="font-size:13px;color:#7088aa;margin-top:24px;">
-              Si vous n'êtes pas à l'origine de cette demande, contactez-nous immédiatement.
+            <p style="font-size:13px;line-height:1.6;color:#5a7090;">
+              Votre mot de passe actuel reste valable tant que vous n'en avez pas choisi un nouveau.
+              Si vous n'êtes pas à l'origine de cette demande, ignorez simplement ce message.
             </p>
-            <p style="font-size:13px;color:#7088aa;">— L'équipe Doniel Zik</p>
+            <p style="font-size:13px;color:#5a7090;">— L'équipe Doniel Zik</p>
           </div>
         `,
       }),
